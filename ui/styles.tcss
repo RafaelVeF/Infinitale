@@ -1,6 +1,12 @@
+/* ═══════════════════════════════════════════════════════════════
+   INFINITALE — Dark Fantasy Core (Ancien / Moderne)
+   Nuit abyssale (#070812), Indigo (#0d1021), Améthyste (#6d4aff),
+   Bleu lunaire (#7aa2f7), Parchemin argenté (#d8dcf0), Or (#d4af37)
+   ═══════════════════════════════════════════════════════════════ */
+
 Screen {
-    background: black;
-    color: #00ff00;
+    background: #070812;
+    color: #d8dcf0;
 }
 
 /* ── Menu Principal ─────────────────────────────────────────── */
@@ -14,7 +20,7 @@ Screen {
 .title-text {
     content-align: center middle;
     text-style: bold;
-    color: #00ff00;
+    color: #bb9af7;
     margin-bottom: 1;
     text-align: center;
 }
@@ -22,20 +28,29 @@ Screen {
 #menu-ai-badge {
     margin-bottom: 2;
     text-align: center;
-    color: #00aa00;
+    color: #7aa2f7;
 }
 
 .menu-button {
     width: 50%;
-    background: black;
-    color: #00ff00;
-    border: solid #00ff00;
+    background: #0d1021;
+    color: #d8dcf0;
+    border: solid #4c3599;
     margin: 0 0 1 0;
     content-align: center middle;
 }
 
-.menu-button:hover  { background: #003300; }
-.menu-button:focus  { background: #004d00; border: solid #00ff00; text-style: bold; }
+.menu-button:hover {
+    background: #1a1d3a;
+    border: solid #7aa2f7;
+}
+
+.menu-button:focus {
+    background: #221c4a;
+    border: solid #bb9af7;
+    color: #ffffff;
+    text-style: bold;
+}
 
 /* ── Configuration IA ───────────────────────────────────────── */
 #settings-container {
@@ -47,21 +62,21 @@ Screen {
 
 #ai-status-line {
     margin-bottom: 1;
-    color: #00cc00;
+    color: #7aa2f7;
     text-align: center;
 }
 
 .field-label {
     width: 75%;
-    color: #00cc00;
+    color: #9aa5ce;
     margin-top: 1;
 }
 
 #settings-container Input {
     width: 75%;
-    border: tall #00ff00;
-    background: #001a00;
-    color: #00ff00;
+    border: tall #4c3599;
+    background: #0d1021;
+    color: #d8dcf0;
 }
 
 .preset-row {
@@ -73,14 +88,14 @@ Screen {
 
 .preset-button {
     width: 1fr;
-    background: black;
-    color: #00ff00;
-    border: solid #00aa00;
+    background: #0d1021;
+    color: #c0caf5;
+    border: solid #3b4261;
     margin: 0 1;
 }
 
-.preset-button:hover { background: #003300; }
-.preset-button:focus { background: #004d00; border: solid #00ff00; }
+.preset-button:hover { background: #1a1d3a; border: solid #7aa2f7; }
+.preset-button:focus { background: #221c4a; border: solid #bb9af7; }
 
 /* ── Intro animée ───────────────────────────────────────────── */
 #intro-container {
@@ -93,88 +108,182 @@ Screen {
 #intro-text {
     height: auto;
     min-height: 3;
-    color: #00ff00;
+    color: #c0caf5;
     text-style: bold;
     margin-bottom: 1;
 }
 
 #intro-image {
     height: 1fr;
-    color: #00cc00;
     overflow: hidden;
 }
 
 #intro-hint {
-    color: #006600;
+    color: #565f89;
     text-align: center;
     dock: bottom;
     height: 1;
 }
 
-/* ── Ecran de Jeu ───────────────────────────────────────────── */
-#game-container {
+/* ── Écran de Jeu (2 colonnes) ──────────────────────────────── */
+#game-main {
     width: 100%;
     height: 100%;
-    layout: vertical;
 }
 
-#hud-bar {
-    height: auto;
-    background: #001800;
-    color: #00ff00;
-    border: double #00ff00;
-    padding: 0 2;
+#left-pane {
+    width: 65%;
+    height: 100%;
+    padding: 1 1 1 1;
+}
+
+#right-pane {
+    width: 35%;
+    height: 100%;
+    padding: 1 1 1 0;
 }
 
 #story-scroll {
-    height: 2fr;
-    border: solid #00aa00;
+    height: 1fr;
+    background: #0b0d1a;
+    border: solid #3b4261;
     padding: 1 2;
+    scrollbar-color: #4c3599;
+    scrollbar-background: #070812;
 }
 
 #story-view {
     width: 100%;
-    color: #00ff00;
+    color: #d8dcf0;
 }
 
-#terminal-view {
-    height: 1fr;
-    border: solid #00ff00;
-    padding: 0 1;
-    layout: vertical;
+#quick-actions {
+    height: auto;
+    margin-top: 1;
+    margin-bottom: 0;
 }
 
-#terminal-history {
-    height: 1fr;
-    background: black;
-    color: #00cc00;
-    scrollbar-color: #004400;
-    scrollbar-background: black;
+.quick-btn {
+    width: 1fr;
+    min-width: 10;
+    height: 3;
+    background: #0d1021;
+    color: #c0caf5;
+    border: solid #3b4261;
+    margin: 0 1 0 0;
+}
+
+.quick-btn:hover {
+    background: #1a1d3a;
+    border: solid #7aa2f7;
+}
+
+.quick-btn:focus {
+    background: #221c4a;
+    border: solid #bb9af7;
 }
 
 #terminal-input {
-    dock: bottom;
-    border: tall #00ff00;
-    background: #001a00;
-    color: #00ff00;
+    border: tall #6d4aff;
+    background: #0d1021;
+    color: #ffffff;
     margin-top: 1;
 }
 
 #terminal-input:focus {
-    border: tall #00ff00;
+    border: tall #bb9af7;
 }
 
-/* ── Modal Menu en Jeu ──────────────────────────────────────── */
-InGameMenu {
+/* ── Panneau droit : Illustration + Fiche + Journal ─────────── */
+#scene-frame {
+    height: auto;
+    max-height: 18;
+    background: #070812;
+    border: double #4c3599;
+    padding: 0 1;
+    content-align: center middle;
+    overflow: hidden;
+}
+
+#scene-image {
+    width: 100%;
+    content-align: center middle;
+}
+
+#hud-card {
+    height: auto;
+    background: #0d1021;
+    border: solid #6d4aff;
+    padding: 0 1;
+    margin-top: 1;
+}
+
+#terminal-history {
+    height: 1fr;
+    background: #0b0d1a;
+    border: solid #2a2f4a;
+    color: #9aa5ce;
+    margin-top: 1;
+    padding: 0 1;
+    scrollbar-color: #4c3599;
+    scrollbar-background: #070812;
+}
+
+/* ── Modales (Menu, Inventaire, Chronique) ──────────────────── */
+InGameMenu, InventoryModal, CharacterModal {
     align: center middle;
-    background: rgba(0, 0, 0, 0.85);
+    background: rgba(7, 8, 18, 0.85);
 }
 
 #menu-dialog {
     width: 50;
     height: auto;
-    border: double #00ff00;
-    background: black;
+    border: double #6d4aff;
+    background: #0d1021;
     padding: 1 2;
     align: center middle;
+}
+
+#modal-panel {
+    width: 68;
+    height: 75%;
+    border: double #6d4aff;
+    background: #0d1021;
+    padding: 1 2;
+    align: center middle;
+}
+
+.modal-header {
+    text-align: center;
+    margin-bottom: 1;
+}
+
+#char-summary {
+    background: #070812;
+    border: solid #3b4261;
+    padding: 1 2;
+    margin-bottom: 1;
+}
+
+#modal-scroll {
+    height: 1fr;
+    background: #070812;
+    border: solid #2a2f4a;
+    padding: 1;
+    margin-bottom: 1;
+}
+
+.item-button {
+    width: 100%;
+    background: #0d1021;
+    color: #c0caf5;
+    border: solid #3b4261;
+    margin-bottom: 1;
+    content-align: left middle;
+}
+
+.item-button:hover {
+    background: #1a1d3a;
+    border: solid #d4af37;
+    color: #ffffff;
 }

@@ -1,8 +1,11 @@
-"""Moteur de règles déterministe d'Infinitale (PV, Or, Lieu, Inventaire, État)."""
+"""Moteur de règles déterministe d'Infinitale (PV, Or, Lieu, Inventaire, Historique)."""
 
 from dataclasses import dataclass, field
 import json
+import re
 from typing import Any
+
+GOLD_ITEM_RE = re.compile(r"^\d*\s*pi[èe]ces?\s+d['’]or$\vert{}^or$", re.IGNORECASE)
 
 
 @dataclass
@@ -13,8 +16,10 @@ class PlayerState:
     hp: int = 20
     max_hp: int = 20
     gold: int = 0
+    turn: int = 1
     location: str = "Cave humide"
     inventory: list[str] = field(default_factory=lambda: ["Bougie", "Briquet de silex"])
+    history: list[str] = field(default_factory=lambda: ["Réveil dans une cave humide."])
     scene_tag: str = "cave"
     is_dead: bool = False
 
@@ -25,8 +30,10 @@ class PlayerState:
             "hp": self.hp,
             "max_hp": self.max_hp,
             "gold": self.gold,
+            "turn": self.turn,
             "location": self.location,
             "inventory": list(self.inventory),
+            "history": list(self.history),
             "scene_tag": self.scene_tag,
             "is_dead": self.is_dead,
         }
@@ -42,37 +49,49 @@ class PlayerState:
             if isinstance(raw_inv, list)
             else ["Bougie", "Briquet de silex"]
         )
+        raw_hist = data.get("history")
+        history = (
+            [str(h) for h in raw_hist if str(h).strip()]
+            if isinstance(raw_hist, list)
+            else ["Réveil dans une cave humide."]
+        )
         return cls(
             name=str(data.get("name", "Héros")),
             hp=hp,
             max_hp=max_hp,
             gold=max(0, int(data.get("gold", 0))),
+            turn=max(1, int(data.get("turn", 1))),
             location=str(data.get("location", "Cave humide")),
             inventory=inventory,
+            history=history,
             scene_tag=str(data.get("scene_tag", "cave")),
             is_dead=bool(data.get("is_dead", hp <= 0)),
         )
 
-    def format_hud(self) -> str:
-        """Formate la barre de statut affichée en permanence en haut du jeu."""
-        hp_color = "#00ff00" if self.hp > self.max_hp * 0.4 else "#ffaa00"
-        if self.hp <= self.max_hp * 0.2:
-            hp_color = "#ff3333"
+    def hp_bar(self, width: int = 12) -> str:
+        """Génère une barre de vie visuelle colorée."""
+        ratio = self.hp / max(1, self.max_hp)
+        filled = int(round(ratio * width))
+        empty = width - filled
+        color = "#58a67d" if ratio > 0.5 else ("#d4af37" if ratio > 0.25 else "#e06c75")
+        return f"[{color}]{'█' * filled}[/{color}][#2a2f4a]{'░' * empty}[/#2a2f4a]"
 
-        inv_text = ", ".join(self.inventory) if self.inventory else "Vide"
+    def format_hud_card(self) -> str:
+        """Formate la fiche compacte affichée dans le panneau latéral droit."""
         return (
-            f"[b]{self.name}[/b]  │  "
-            f"PV : [{hp_color}][b]{self.hp}/{self.max_hp}[/b][/{hp_color}]  │  "
-            f"Or : [b]{self.gold}[/b]  │  "
-            f"Lieu : [b]{self.location}[/b]\n"
-            f"[dim]Inventaire :[/dim] {inv_text}"
+            f"[bold #c0caf5]{self.name}[/bold #c0caf5]  "
+            f"[dim]Tour {self.turn}[/dim]\n"
+            f"PV  {self.hp_bar()} [b]{self.hp}/{self.max_hp}[/b]\n"
+            f"Or  [bold #d4af37]{self.gold} po[/bold #d4af37]  │  "
+            f"Sac [bold #7aa2f7]{len(self.inventory)}[/bold #7aa2f7]\n"
+            f"[dim]Lieu :[/dim] [bold #bb9af7]{self.location}[/bold #bb9af7]"
         )
 
     def state_context_for_llm(self) -> str:
         """Résumé compact injecté dans le prompt utilisateur pour guider le MJ."""
         inv_text = ", ".join(self.inventory) if self.inventory else "aucun objet"
         return (
-            f"[ÉTAT ACTUEL : PV={self.hp}/{self.max_hp}, Or={self.gold}, "
+            f"[ÉTAT ACTUEL : Tour={self.turn}, PV={self.hp}/{self.max_hp}, Or={self.gold}, "
             f"Lieu={self.location}, Inventaire=[{inv_text}]]"
         )
 
@@ -98,8 +117,9 @@ def parse_state_header(raw_header: str) -> dict[str, Any]:
 
 
 def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> list[str]:
-    """Applique les effets d'un tour à PlayerState et retourne les notifications terminal."""
+    """Applique les effets d'un tour à PlayerState et retourne les notifications."""
     events: list[str] = []
+    state.turn += 1
 
     if not effects:
         return events
@@ -136,18 +156,20 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> list[str]
             state.location = clean_loc
             events.append(f"Lieu : {state.location}")
 
-    # 4. Tag visuel de scène (prépare le Commit 2)
+    # 4. Tag visuel de scène
     scene_tag = effects.get("scene_tag")
     if isinstance(scene_tag, str) and scene_tag.strip():
         state.scene_tag = scene_tag.strip().lower()[:30]
 
-    # 5. Ajout d'objets
+    # 5. Ajout d'objets (filtre les doublons de pièces d'or déjà comptées dans gold)
     add_items = effects.get("add_items")
     if isinstance(add_items, list):
         existing_lower = {i.lower() for i in state.inventory}
         for item in add_items:
             name = str(item).strip()
-            if name and name.lower() not in existing_lower:
+            if not name or GOLD_ITEM_RE.match(name):
+                continue
+            if name.lower() not in existing_lower:
                 state.inventory.append(name)
                 existing_lower.add(name.lower())
                 events.append(f"+ Objet : {name}")
@@ -170,5 +192,10 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> list[str]
         state.hp = 0
         state.is_dead = True
         events.append("MORT DU PERSONNAGE")
+
+    for ev in events:
+        state.history.append(f"[Tour {state.turn}] {ev}")
+    if len(state.history) > 50:
+        state.history = state.history[-50:]
 
     return events

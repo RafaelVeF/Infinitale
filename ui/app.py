@@ -10,7 +10,7 @@ from ai import llm_client
 from core import memory
 from core.engine import PlayerState, apply_turn_effects
 from data.intro_frames import INTRO_FRAMES
-from ui.image_renderer import get_assets_path, load_image
+from ui.image_renderer import get_assets_path, load_image, load_scene_image
 
 FRAME_DURATION = 3.0
 TEXT_SPEED = 0.03
@@ -24,20 +24,25 @@ TITLE_ART = r"""
 """
 
 # ─────────────────────────────────────────────────────────────────────────────
-# MODAL : Menu en jeu
+# MODALES : Menu, Inventaire, Personnage & Chronique
 # ─────────────────────────────────────────────────────────────────────────────
 
 
 class InGameMenu(ModalScreen):
-    """Le menu qui apparait sur Tab, Escape ou commande 'exit'."""
+    """Menu pause (Tab / Esc / bouton Menu)."""
+
+    BINDINGS = [Binding("escape", "dismiss_menu", "Fermer")]
 
     def compose(self) -> ComposeResult:
         with Container(id="menu-dialog"):
-            yield Static("[b]== MENU ==[/b]\n", classes="title-text")
+            yield Static("[bold #bb9af7]══ MENU ══[/bold #bb9af7]\n", classes="title-text")
             yield Button("Continuer", id="btn_continue", classes="menu-button")
             yield Button("Sauvegarder", id="btn_save", classes="menu-button")
             yield Button("Configuration IA", id="btn_ai", classes="menu-button")
             yield Button("Quitter", id="btn_quit", classes="menu-button")
+
+    def action_dismiss_menu(self) -> None:
+        self.app.pop_screen()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn_continue":
@@ -50,6 +55,79 @@ class InGameMenu(ModalScreen):
             self.app.push_screen(AISettingsScreen())
         elif event.button.id == "btn_quit":
             self.app.exit()
+
+
+class InventoryModal(ModalScreen):
+    """Affiche le sac du joueur ; cliquer sur un objet pré-remplit une action."""
+
+    BINDINGS = [Binding("escape", "close_modal", "Fermer")]
+
+    def __init__(self, player: PlayerState) -> None:
+        super().__init__()
+        self.player = player
+
+    def compose(self) -> ComposeResult:
+        with Container(id="modal-panel"):
+            yield Static(
+                f"[bold #bb9af7]══ BESACE DE {self.player.name.upper()} ══[/bold #bb9af7]\n"
+                f"[dim]Or : [bold #d4af37]{self.player.gold} po[/bold #d4af37] — Cliquez un objet pour l'utiliser[/dim]",
+                classes="modal-header",
+            )
+            with VerticalScroll(id="modal-scroll"):
+                if not self.player.inventory:
+                    yield Static("[dim]Votre besace est vide.[/dim]", classes="modal-empty")
+                else:
+                    for idx, item in enumerate(self.player.inventory):
+                        yield Button(f"◆ {item}", id=f"use_item_{idx}", classes="item-button")
+            yield Button("Fermer", id="btn_close_inv", classes="menu-button")
+
+    def action_close_modal(self) -> None:
+        self.dismiss(None)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        btn_id = event.button.id or ""
+        if btn_id == "btn_close_inv":
+            self.dismiss(None)
+        elif btn_id.startswith("use_item_"):
+            idx = int(btn_id.replace("use_item_", ""))
+            if 0 <= idx < len(self.player.inventory):
+                self.dismiss(self.player.inventory[idx])
+
+
+class CharacterModal(ModalScreen):
+    """Fiche personnage détaillée et chronique des événements."""
+
+    BINDINGS = [Binding("escape", "close_modal", "Fermer")]
+
+    def __init__(self, player: PlayerState) -> None:
+        super().__init__()
+        self.player = player
+
+    def compose(self) -> ComposeResult:
+        history_lines = "\n".join(f"• {entry}" for entry in reversed(self.player.history))
+        with Container(id="modal-panel"):
+            yield Static(
+                f"[bold #bb9af7]══ CHRONIQUE DE {self.player.name.upper()} ══[/bold #bb9af7]",
+                classes="modal-header",
+            )
+            yield Static(
+                f"PV : {self.player.hp_bar(16)} [b]{self.player.hp}/{self.player.max_hp}[/b]\n"
+                f"Or : [bold #d4af37]{self.player.gold} po[/bold #d4af37]   │   "
+                f"Tour : [b]{self.player.turn}[/b]   │   "
+                f"Lieu : [bold #7aa2f7]{self.player.location}[/bold #7aa2f7]",
+                id="char-summary",
+            )
+            yield Static("[dim]Derniers événements :[/dim]", classes="field-label")
+            with VerticalScroll(id="modal-scroll"):
+                yield Static(history_lines or "[dim]Aucun événement.[/dim]", id="history-list")
+            yield Button("Fermer", id="btn_close_char", classes="menu-button")
+
+    def action_close_modal(self) -> None:
+        self.app.pop_screen()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "btn_close_char":
+            self.app.pop_screen()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -65,7 +143,7 @@ class AISettingsScreen(Screen):
     def compose(self) -> ComposeResult:
         cfg = llm_client.get_llm_config()
         with Vertical(id="settings-container"):
-            yield Static("[b]== CONFIGURATION MOTEUR IA ==[/b]", classes="title-text")
+            yield Static("[bold #bb9af7]══ CONFIGURATION MOTEUR IA ══[/bold #bb9af7]", classes="title-text")
             yield Static(
                 f"Mode actif : [b]{cfg['effective_provider'].upper()}[/b]  |  Modèle : [b]{cfg['model']}[/b]",
                 id="ai-status-line",
@@ -209,12 +287,12 @@ class IntroScreen(Screen):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# ECRAN DE JEU : HUD permanent + Narration scrollable + Terminal
+# ECRAN DE JEU : Layout 2 colonnes Dark Fantasy Core
 # ─────────────────────────────────────────────────────────────────────────────
 
 
 class GameScreen(Screen):
-    """L'écran principal du jeu avec moteur d'état temps réel."""
+    """Écran de jeu principal : Chronique à gauche, Visuel + Fiche + Journal à droite."""
 
     BINDINGS = [
         Binding("tab", "open_menu", "Menu"),
@@ -230,29 +308,49 @@ class GameScreen(Screen):
         else:
             self.player = PlayerState(name=self.save_data.get("name", "Héros"))
         self.story_content = ""
+        self._last_scene_tag = ""
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="game-container"):
-            yield Static(self.player.format_hud(), id="hud-bar")
-            with VerticalScroll(id="story-scroll"):
-                yield Static("", id="story-view")
-            with Vertical(id="terminal-view"):
-                yield RichLog(id="terminal-history", markup=True, auto_scroll=True)
+        with Horizontal(id="game-main"):
+            # ── Colonne gauche : Chronique + Boutons rapides + Commande ──
+            with Vertical(id="left-pane"):
+                with VerticalScroll(id="story-scroll"):
+                    yield Static("", id="story-view")
+                with Horizontal(id="quick-actions"):
+                    yield Button("◆ Sac", id="btn_quick_inv", classes="quick-btn")
+                    yield Button("✦ Perso & Chronique", id="btn_quick_char", classes="quick-btn")
+                    yield Button("❖ Sauver", id="btn_quick_save", classes="quick-btn")
+                    yield Button("☰ Menu", id="btn_quick_menu", classes="quick-btn")
                 yield Input(
-                    placeholder="> Votre action... ('inv', 'save', 'menu')",
+                    placeholder="> Décrivez votre action...",
                     id="terminal-input",
                 )
 
+            # ── Colonne droite : Illustration + Fiche Perso + Journal ──
+            with Vertical(id="right-pane"):
+                with Container(id="scene-frame"):
+                    yield Static("", id="scene-image")
+                yield Static(self.player.format_hud_card(), id="hud-card")
+                yield RichLog(id="terminal-history", markup=True, auto_scroll=True)
+
     def _refresh_hud(self) -> None:
-        self.query_one("#hud-bar", Static).update(self.player.format_hud())
+        self.query_one("#hud-card", Static).update(self.player.format_hud_card())
+
+    def _refresh_scene_image(self, force: bool = False) -> None:
+        tag = self.player.scene_tag or "cave"
+        if not force and tag == self._last_scene_tag:
+            return
+        self._last_scene_tag = tag
+        img_width = max(28, int(self.app.console.width * 0.30))
+        pixels = load_scene_image(tag, width=img_width, max_height=16)
+        self.query_one("#scene-image", Static).update(pixels)
 
     def on_mount(self) -> None:
         cfg = llm_client.get_llm_config()
         log = self.query_one("#terminal-history", RichLog)
-        log.write(
-            f"[dim]> Héros : {self.player.name} | IA : {cfg['effective_provider'].upper()} ({cfg['model']})[/dim]"
-        )
+        log.write(f"[dim]IA : {cfg['effective_provider'].upper()} ({cfg['model']})[/dim]")
         self._refresh_hud()
+        self._refresh_scene_image(force=True)
         self.query_one("#terminal-input").focus()
 
         saved_story = self.save_data.get("story_content", "")
@@ -262,7 +360,7 @@ class GameScreen(Screen):
             self.story_content = saved_story
             self.query_one("#story-view", Static).update(self.story_content)
             self.query_one("#story-scroll", VerticalScroll).scroll_end(animate=False)
-            log.write("[dim]> Partie restaurée. Entrez votre prochaine action.[/dim]")
+            log.write("[#7aa2f7]Partie restaurée.[/#7aa2f7]")
         else:
             llm_client.reset_context()
             self.trigger_ai_action(
@@ -287,6 +385,24 @@ class GameScreen(Screen):
     def action_open_menu(self) -> None:
         self.app.push_screen(InGameMenu())
 
+    def _on_inventory_item_selected(self, item_name: str | None) -> None:
+        inp = self.query_one("#terminal-input", Input)
+        if item_name:
+            inp.value = f"J'utilise {item_name} "
+            inp.cursor_position = len(inp.value)
+        inp.focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        btn_id = event.button.id
+        if btn_id == "btn_quick_inv":
+            self.app.push_screen(InventoryModal(self.player), self._on_inventory_item_selected)
+        elif btn_id == "btn_quick_char":
+            self.app.push_screen(CharacterModal(self.player))
+        elif btn_id == "btn_quick_save":
+            self.save_progress()
+        elif btn_id == "btn_quick_menu":
+            self.action_open_menu()
+
     @work(exclusive=True)
     async def trigger_ai_action(self, prompt_text: str) -> None:
         story = self.query_one("#story-view", Static)
@@ -298,7 +414,7 @@ class GameScreen(Screen):
         base_content = self.story_content
         current_response = ""
 
-        story.update(f"{base_content}\n\n◄")
+        story.update(f"{base_content}\n\n[#bb9af7]◄[/#bb9af7]")
         scroll.scroll_end(animate=False)
 
         try:
@@ -309,20 +425,21 @@ class GameScreen(Screen):
                 if event_type == "state":
                     events = apply_turn_effects(self.player, payload)
                     self._refresh_hud()
+                    self._refresh_scene_image()
                     for ev in events:
-                        style = "bold red" if "MORT" in ev or ev.startswith("-") else "bold yellow"
-                        log.write(f"[{style}]  ⚡ {ev}[/{style}]")
+                        color = "#e06c75" if ("MORT" in ev or ev.startswith("-")) else "#d4af37"
+                        log.write(f"[bold {color}]⚡ {ev}[/bold {color}]")
                 elif event_type == "token":
                     current_response += payload
-                    story.update(f"{base_content}\n\n{current_response}◄")
+                    story.update(f"{base_content}\n\n{current_response}[#bb9af7]◄[/#bb9af7]")
                     scroll.scroll_end(animate=False)
 
             self.story_content = f"{base_content}\n\n{current_response}".strip()
 
             if self.player.is_dead:
                 self.story_content += (
-                    "\n\n[bold red]══ VOUS AVEZ SUCCOMBÉ À VOS BLESSURES ══[/bold red]\n"
-                    "[dim]Tapez 'menu' ou appuyez sur Échap pour quitter ou charger une partie.[/dim]"
+                    "\n\n[bold #e06c75]══ VOUS AVEZ SUCCOMBÉ À VOS BLESSURES ══[/bold #e06c75]\n"
+                    "[dim]Ouvrez le menu (Échap) pour quitter ou charger une partie.[/dim]"
                 )
 
             story.update(self.story_content)
@@ -347,26 +464,25 @@ class GameScreen(Screen):
             self.save_progress()
             return
 
+        if low in ("inv", "inventaire", "sac"):
+            self.app.push_screen(InventoryModal(self.player), self._on_inventory_item_selected)
+            return
+
+        if low in ("stats", "perso", "chronique"):
+            self.app.push_screen(CharacterModal(self.player))
+            return
+
         log = self.query_one("#terminal-history", RichLog)
 
-        if low in ("inv", "inventaire", "stats"):
-            inv_str = ", ".join(self.player.inventory) if self.player.inventory else "Vide"
-            log.write(
-                f"[bold cyan]> {self.player.name}[/bold cyan] : "
-                f"PV {self.player.hp}/{self.player.max_hp} | Or {self.player.gold} | "
-                f"Lieu : {self.player.location} | Sac : [{inv_str}]"
-            )
-            return
-
         if self.player.is_dead:
-            log.write("[bold red]> Vous êtes mort. Tapez 'menu' pour recommencer.[/bold red]")
+            log.write("[bold #e06c75]> Vous êtes mort. Ouvrez le menu pour recommencer.[/bold #e06c75]")
             return
 
-        log.write(f"[bold green]>[/bold green] {cmd}")
+        log.write(f"[bold #7aa2f7]>[/bold #7aa2f7] {cmd}")
 
         story = self.query_one("#story-view", Static)
         scroll = self.query_one("#story-scroll", VerticalScroll)
-        self.story_content = f"{self.story_content}\n\n[dim]── {cmd} ──[/dim]"
+        self.story_content = f"{self.story_content}\n\n[#6d4aff]── {cmd} ──[/#6d4aff]"
         story.update(self.story_content)
         scroll.scroll_end(animate=False)
 
