@@ -1,18 +1,27 @@
 import asyncio
 import json
 import os
+from typing import Any
 import urllib.error
 import urllib.request
 
+from core.engine import parse_state_header
+
 DEFAULT_OLLAMA_MODEL = "llama3"
-DEFAULT_REMOTE_BASE = "https://api.groq.com/openai/v1"
+DEFAULT_REMOTE_BASE = "[https://api.groq.com/openai/v1](https://api.groq.com/openai/v1)"
 DEFAULT_REMOTE_MODEL = "openai/gpt-oss-120b"
 
 SYSTEM_PROMPT = (
-    "Tu es le Maître du Jeu d'une aventure textuelle médiévale-fantastique. "
-    "Réponds TOUJOURS en 2-3 phrases courtes maximum, de manière immersive et directe. "
-    "Pas de listes, pas de tirets, uniquement de la narration à la deuxième personne. "
-    "Ne demande jamais au joueur ce qu'il souhaite faire."
+    "Tu es le Maître du Jeu d'une aventure textuelle médiévale-fantastique exigeante. "
+    "Respecte STRICTEMENT ce format de sortie en deux parties :\n"
+    "1) Sur la TOUTE PREMIÈRE ligne, écris UNIQUEMENT un objet JSON valide (sans markdown) :\n"
+    '{"hp_delta":0,"gold_delta":0,"location":"Cave humide","add_items":[],"remove_items":[],"scene_tag":"cave","game_over":false}\n'
+    "Règles JSON : hp_delta entre -10 et +8 selon le danger ou le soin ; gold_delta si gain/dépense d'or ; "
+    "location = nom court du lieu actuel ; add_items = objets obtenus ; remove_items = objets utilisés/perdus ; "
+    'scene_tag parmi ["cave","castle","door","figure","stars","forest","combat","chest","tavern"].\n'
+    "2) Sur la deuxième ligne, écris exactement : ---\n"
+    "3) À partir de la troisième ligne, écris la narration à la deuxième personne en 2 à 3 phrases courtes, "
+    "immersives et directes. Pas de listes, pas de tirets. Ne demande jamais au joueur ce qu'il souhaite faire."
 )
 
 _session_context: list[dict] = []
@@ -53,8 +62,16 @@ def configure_llm(
         _runtime_config["api_base"] = api_base.strip().rstrip("/")
     if model is not None:
         _runtime_config["model"] = model.strip()
+    if api_base is not None and api_base.strip():
+        _runtime_config["api_base"] = _clean_url(api_base)
     return get_llm_config()
 
+def _clean_url(raw: str) -> str:
+    """Nettoie une URL brute ou formatée en lien Markdown."""
+    val = raw.strip().rstrip("/")
+    if val.startswith("[") and "](" in val:
+        val = val[1 : val.index("](")].strip().rstrip("/")
+    return val
 
 def get_llm_config() -> dict:
     """Retourne la configuration active et le backend effectif."""
@@ -93,6 +110,8 @@ def restore_context(messages: list[dict]) -> None:
     global _session_context
     if messages:
         _session_context = list(messages)
+        if _session_context[0].get("role") == "system":
+            _session_context[0]["content"] = SYSTEM_PROMPT
     else:
         reset_context()
 
@@ -104,7 +123,7 @@ def _stream_remote_sync(messages: list[dict], api_base: str, api_key: str, model
         "model": model,
         "messages": messages,
         "stream": True,
-        "temperature": 0.85,
+        "temperature": 0.8,
     }).encode("utf-8")
 
     req = urllib.request.Request(
@@ -136,7 +155,7 @@ def _stream_remote_sync(messages: list[dict], api_base: str, api_key: str, model
                 continue
 
 
-async def _stream_remote(messages: list[dict], cfg: dict):
+async def _raw_remote_stream(messages: list[dict], cfg: dict):
     """Enveloppe asynchrone autour du streaming HTTP distant."""
     if not cfg["api_key"]:
         yield (
@@ -160,7 +179,6 @@ async def _stream_remote(messages: list[dict], cfg: dict):
 
     loop.run_in_executor(None, _worker)
 
-    full_response = ""
     try:
         while True:
             item = await queue.get()
@@ -168,11 +186,7 @@ async def _stream_remote(messages: list[dict], cfg: dict):
                 break
             if isinstance(item, Exception):
                 raise item
-            full_response += item
             yield item
-
-        if full_response:
-            _session_context.append({"role": "assistant", "content": full_response})
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="replace")[:200]
         yield f"\n[Erreur HTTP {e.code} : {detail}]"
@@ -180,11 +194,10 @@ async def _stream_remote(messages: list[dict], cfg: dict):
         yield f"\n[Erreur API distante : {e}]"
 
 
-async def _stream_ollama(messages: list[dict], model: str):
+async def _raw_ollama_stream(messages: list[dict], model: str):
     """Streaming local via Ollama."""
     from ollama import AsyncClient
 
-    full_response = ""
     try:
         client = AsyncClient()
         async for chunk in await client.chat(
@@ -194,11 +207,7 @@ async def _stream_ollama(messages: list[dict], model: str):
         ):
             token = chunk.message.content
             if token:
-                full_response += token
                 yield token
-
-        if full_response:
-            _session_context.append({"role": "assistant", "content": full_response})
     except Exception as e:
         yield (
             f"\n[Erreur Ollama : {e}]\n"
@@ -206,20 +215,63 @@ async def _stream_ollama(messages: list[dict], model: str):
         )
 
 
-async def generate_response_stream(prompt: str):
+async def generate_turn_stream(prompt: str, state_summary: str = ""):
     """
-    Générateur asynchrone : yield les tokens au fur et à mesure (Ollama local ou API distante).
+    Streame un tour de jeu en séparant :
+    - ("state", dict) : mutations d'état extraites de la première ligne JSON
+    - ("token", str)  : morceaux de narration à afficher au joueur
     """
     global _session_context
     if not _session_context:
         reset_context()
 
-    _session_context.append({"role": "user", "content": prompt})
+    enriched_prompt = f"{state_summary}\nAction du joueur : {prompt}".strip()
+    _session_context.append({"role": "user", "content": enriched_prompt})
+    # Fenêtre glissante : garde le prompt système + les 12 derniers messages (6 tours)
+    if len(_session_context) > 13:
+        _session_context = [_session_context[0]] + _session_context[-12:]
     cfg = get_llm_config()
 
-    if cfg["effective_provider"] == "remote":
-        async for token in _stream_remote(list(_session_context), cfg):
-            yield token
-    else:
-        async for token in _stream_ollama(list(_session_context), cfg["model"]):
-            yield token
+    raw_gen = (
+        _raw_remote_stream(list(_session_context), cfg)
+        if cfg["effective_provider"] == "remote"
+        else _raw_ollama_stream(list(_session_context), cfg["model"])
+    )
+
+    buffer = ""
+    header_parsed = False
+    full_response = ""
+
+    async for chunk in raw_gen:
+        full_response += chunk
+        if header_parsed:
+            yield ("token", chunk)
+            continue
+
+        buffer += chunk
+        if "\n---" in buffer:
+            header_part, rest = buffer.split("\n---", 1)
+            effects: dict[str, Any] = parse_state_header(header_part)
+            yield ("state", effects)
+            header_parsed = True
+            narrative_start = rest.lstrip("\r\n")
+            if narrative_start:
+                yield ("token", narrative_start)
+        elif len(buffer) > 600 and not buffer.lstrip().startswith("{"):
+            # Repli si le modèle n'a pas suivi le préfixe JSON
+            yield ("state", {})
+            header_parsed = True
+            yield ("token", buffer)
+
+    if not header_parsed and buffer:
+        if "---" in buffer:
+            header_part, rest = buffer.split("---", 1)
+            yield ("state", parse_state_header(header_part))
+            if rest.strip():
+                yield ("token", rest.strip())
+        else:
+            yield ("state", {})
+            yield ("token", buffer)
+
+    if full_response:
+        _session_context.append({"role": "assistant", "content": full_response})

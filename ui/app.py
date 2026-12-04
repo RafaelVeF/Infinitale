@@ -8,6 +8,7 @@ from textual.widgets import Button, Input, RichLog, Static
 
 from ai import llm_client
 from core import memory
+from core.engine import PlayerState, apply_turn_effects
 from data.intro_frames import INTRO_FRAMES
 from ui.image_renderer import get_assets_path, load_image
 
@@ -52,7 +53,7 @@ class InGameMenu(ModalScreen):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# ECRAN CONFIGURATION IA : Ollama local vs API distante gratuite (Groq/OpenRouter/Gemini)
+# ECRAN CONFIGURATION IA
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -78,7 +79,7 @@ class AISettingsScreen(Screen):
             yield Static("URL de base API (laisser vide pour Ollama local) :", classes="field-label")
             yield Input(
                 value="" if cfg["effective_provider"] == "ollama" else cfg["api_base"],
-                placeholder="https://api.groq.com/openai/v1",
+                placeholder="[https://api.groq.com/openai/v1](https://api.groq.com/openai/v1)",
                 id="input_api_base",
             )
 
@@ -114,13 +115,13 @@ class AISettingsScreen(Screen):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         btn_id = event.button.id
         if btn_id == "preset_groq":
-            self._apply_preset("remote", "https://api.groq.com/openai/v1", "openai/gpt-oss-120b")
+            self._apply_preset("remote", "[https://api.groq.com/openai/v1](https://api.groq.com/openai/v1)", "openai/gpt-oss-120b")
         elif btn_id == "preset_or":
-            self._apply_preset("remote", "https://openrouter.ai/api/v1", "meta-llama/llama-3.3-70b-instruct:free")
+            self._apply_preset("remote", "[https://openrouter.ai/api/v1](https://openrouter.ai/api/v1)", "meta-llama/llama-3.3-70b-instruct:free")
         elif btn_id == "preset_gemini":
             self._apply_preset(
                 "remote",
-                "https://generativelanguage.googleapis.com/v1beta/openai",
+                "[https://generativelanguage.googleapis.com/v1beta/openai](https://generativelanguage.googleapis.com/v1beta/openai)",
                 "gemini-2.5-flash",
             )
         elif btn_id == "preset_ollama":
@@ -208,12 +209,12 @@ class IntroScreen(Screen):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# ECRAN DE JEU : 2/3 histoire (scrollable), 1/3 terminal (RichLog + Input)
+# ECRAN DE JEU : HUD permanent + Narration scrollable + Terminal
 # ─────────────────────────────────────────────────────────────────────────────
 
 
 class GameScreen(Screen):
-    """L'écran principal du jeu."""
+    """L'écran principal du jeu avec moteur d'état temps réel."""
 
     BINDINGS = [
         Binding("tab", "open_menu", "Menu"),
@@ -223,23 +224,35 @@ class GameScreen(Screen):
     def __init__(self, save_data: dict | None = None) -> None:
         super().__init__()
         self.save_data = save_data or {}
+        raw_player = self.save_data.get("player_state")
+        if isinstance(raw_player, dict):
+            self.player = PlayerState.from_dict(raw_player)
+        else:
+            self.player = PlayerState(name=self.save_data.get("name", "Héros"))
         self.story_content = ""
 
     def compose(self) -> ComposeResult:
         with Vertical(id="game-container"):
+            yield Static(self.player.format_hud(), id="hud-bar")
             with VerticalScroll(id="story-scroll"):
                 yield Static("", id="story-view")
             with Vertical(id="terminal-view"):
                 yield RichLog(id="terminal-history", markup=True, auto_scroll=True)
-                yield Input(placeholder="> Votre action... (ou 'save', 'menu')", id="terminal-input")
+                yield Input(
+                    placeholder="> Votre action... ('inv', 'save', 'menu')",
+                    id="terminal-input",
+                )
+
+    def _refresh_hud(self) -> None:
+        self.query_one("#hud-bar", Static).update(self.player.format_hud())
 
     def on_mount(self) -> None:
         cfg = llm_client.get_llm_config()
         log = self.query_one("#terminal-history", RichLog)
-        hero = self.save_data.get("name", "Aventurier")
         log.write(
-            f"[dim]> Héros : {hero} | IA : {cfg['effective_provider'].upper()} ({cfg['model']})[/dim]"
+            f"[dim]> Héros : {self.player.name} | IA : {cfg['effective_provider'].upper()} ({cfg['model']})[/dim]"
         )
+        self._refresh_hud()
         self.query_one("#terminal-input").focus()
 
         saved_story = self.save_data.get("story_content", "")
@@ -255,20 +268,19 @@ class GameScreen(Screen):
             self.trigger_ai_action(
                 "Le joueur se réveille dans une cave humide. "
                 "Il fait noir, il sent l'humidité des pierres. "
-                "Une bougie est à portée de main. Décris la scène d'ouverture."
+                "Une bougie et un briquet de silex sont à portée de main. Décris la scène d'ouverture."
             )
 
     def save_progress(self) -> None:
-        """Sauvegarde la narration et le contexte IA sur disque."""
+        """Sauvegarde l'état du joueur, la narration et le contexte IA sur disque."""
         save_id = self.save_data.get("id")
         if not save_id:
-            save_id, self.save_data = memory.create_new_save(
-                self.save_data.get("name", "Hero")
-            )
+            save_id, self.save_data = memory.create_new_save(self.player.name)
         memory.update_save(
             save_id=save_id,
             story_content=self.story_content,
             llm_context=llm_client.get_context(),
+            player_state=self.player,
         )
         self.app.notify(f"Partie sauvegardée (slot {save_id}).", title="Sauvegarde")
 
@@ -279,21 +291,45 @@ class GameScreen(Screen):
     async def trigger_ai_action(self, prompt_text: str) -> None:
         story = self.query_one("#story-view", Static)
         scroll = self.query_one("#story-scroll", VerticalScroll)
+        log = self.query_one("#terminal-history", RichLog)
+        inp = self.query_one("#terminal-input", Input)
 
+        inp.disabled = True
         base_content = self.story_content
         current_response = ""
 
         story.update(f"{base_content}\n\n◄")
         scroll.scroll_end(animate=False)
 
-        async for token in llm_client.generate_response_stream(prompt_text):
-            current_response += token
-            story.update(f"{base_content}\n\n{current_response}◄")
-            scroll.scroll_end(animate=False)
+        try:
+            async for event_type, payload in llm_client.generate_turn_stream(
+                prompt_text,
+                state_summary=self.player.state_context_for_llm(),
+            ):
+                if event_type == "state":
+                    events = apply_turn_effects(self.player, payload)
+                    self._refresh_hud()
+                    for ev in events:
+                        style = "bold red" if "MORT" in ev or ev.startswith("-") else "bold yellow"
+                        log.write(f"[{style}]  ⚡ {ev}[/{style}]")
+                elif event_type == "token":
+                    current_response += payload
+                    story.update(f"{base_content}\n\n{current_response}◄")
+                    scroll.scroll_end(animate=False)
 
-        self.story_content = f"{base_content}\n\n{current_response}".strip()
-        story.update(self.story_content)
-        scroll.scroll_end(animate=False)
+            self.story_content = f"{base_content}\n\n{current_response}".strip()
+
+            if self.player.is_dead:
+                self.story_content += (
+                    "\n\n[bold red]══ VOUS AVEZ SUCCOMBÉ À VOS BLESSURES ══[/bold red]\n"
+                    "[dim]Tapez 'menu' ou appuyez sur Échap pour quitter ou charger une partie.[/dim]"
+                )
+
+            story.update(self.story_content)
+            scroll.scroll_end(animate=False)
+        finally:
+            inp.disabled = False
+            inp.focus()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         cmd = event.value.strip()
@@ -301,16 +337,31 @@ class GameScreen(Screen):
             return
 
         event.input.value = ""
+        low = cmd.lower()
 
-        if cmd.lower() in ("exit", "menu"):
+        if low in ("exit", "menu"):
             self.action_open_menu()
             return
 
-        if cmd.lower() in ("save", "sauvegarder"):
+        if low in ("save", "sauvegarder"):
             self.save_progress()
             return
 
         log = self.query_one("#terminal-history", RichLog)
+
+        if low in ("inv", "inventaire", "stats"):
+            inv_str = ", ".join(self.player.inventory) if self.player.inventory else "Vide"
+            log.write(
+                f"[bold cyan]> {self.player.name}[/bold cyan] : "
+                f"PV {self.player.hp}/{self.player.max_hp} | Or {self.player.gold} | "
+                f"Lieu : {self.player.location} | Sac : [{inv_str}]"
+            )
+            return
+
+        if self.player.is_dead:
+            log.write("[bold red]> Vous êtes mort. Tapez 'menu' pour recommencer.[/bold red]")
+            return
+
         log.write(f"[bold green]>[/bold green] {cmd}")
 
         story = self.query_one("#story-view", Static)

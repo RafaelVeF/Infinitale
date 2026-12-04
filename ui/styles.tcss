@@ -118,6 +118,14 @@ Screen {
     layout: vertical;
 }
 
+#hud-bar {
+    height: auto;
+    background: #001800;
+    color: #00ff00;
+    border: double #00ff00;
+    padding: 0 2;
+}
+
 #story-scroll {
     height: 2fr;
     border: solid #00aa00;
