@@ -1,17 +1,17 @@
 /* ═══════════════════════════════════════════════════════════════
-   INFINITALE — Dark Fantasy Core (Ancien / Moderne)
+   INFINITALE — Dark Fantasy Abyssal (Noir pur + Blanc/Bleuté)
    ═══════════════════════════════════════════════════════════════ */
 
 Screen {
-    background: #070812;
-    color: #d8dcf0;
+    background: #000000;
+    color: #dce6f9;
 }
 
 #ambient-fog {
     height: 1;
     width: 100%;
-    background: #090b18;
-    color: #4c3599;
+    background: #000000;
+    color: #2a3554;
     overflow: hidden;
 }
 
@@ -21,12 +21,13 @@ Screen {
     width: 100%;
     height: 1fr;
     padding: 1 4;
+    background: #000000;
 }
 
 .title-text {
     content-align: center middle;
     text-style: bold;
-    color: #bb9af7;
+    color: #dce6f9;
     margin-bottom: 1;
     text-align: center;
 }
@@ -34,26 +35,26 @@ Screen {
 #menu-ai-badge {
     margin-bottom: 2;
     text-align: center;
-    color: #7aa2f7;
+    color: #5a6b94;
 }
 
 .menu-button {
     width: 50%;
-    background: #0d1021;
-    color: #d8dcf0;
-    border: solid #4c3599;
+    background: #04050a;
+    color: #dce6f9;
+    border: solid #1f2740;
     margin: 0 0 1 0;
     content-align: center middle;
 }
 
 .menu-button:hover {
-    background: #1a1d3a;
-    border: solid #7aa2f7;
+    background: #0b1020;
+    border: solid #5a7bc2;
 }
 
 .menu-button:focus {
-    background: #221c4a;
-    border: solid #bb9af7;
+    background: #0f162c;
+    border: solid #a5c4ff;
     color: #ffffff;
     text-style: bold;
 }
@@ -69,16 +70,16 @@ Screen {
 #slots-scroll {
     width: 80%;
     height: 1fr;
-    background: #0b0d1a;
-    border: double #4c3599;
+    background: #030408;
+    border: double #1f2740;
     padding: 1 2;
     margin-bottom: 1;
 }
 
 .save-card {
     height: auto;
-    background: #0d1021;
-    border: solid #3b4261;
+    background: #060812;
+    border: solid #1a2138;
     padding: 0 1;
     margin-bottom: 1;
     align-vertical: middle;
@@ -91,29 +92,29 @@ Screen {
 
 .slot-btn-load {
     width: 14;
-    background: #141a33;
-    color: #7aa2f7;
-    border: solid #4c3599;
+    background: #080d1c;
+    color: #a5c4ff;
+    border: solid #2c3a63;
     margin: 1 1 1 0;
 }
 
 .slot-btn-load:hover {
-    background: #221c4a;
-    border: solid #bb9af7;
+    background: #101936;
+    border: solid #a5c4ff;
     color: #ffffff;
 }
 
 .slot-btn-del {
     width: 12;
-    background: #1a0d14;
-    color: #e06c75;
-    border: solid #7a2e3a;
+    background: #0f0609;
+    color: #d9536f;
+    border: solid #4a1c27;
     margin: 1 0;
 }
 
 .slot-btn-del:hover {
-    background: #3a1520;
-    border: solid #e06c75;
+    background: #240c13;
+    border: solid #d9536f;
 }
 
 /* ── Configuration IA ───────────────────────────────────────── */
@@ -126,21 +127,21 @@ Screen {
 
 #ai-status-line {
     margin-bottom: 1;
-    color: #7aa2f7;
+    color: #88a8e8;
     text-align: center;
 }
 
 .field-label {
     width: 75%;
-    color: #9aa5ce;
+    color: #7c8cb3;
     margin-top: 1;
 }
 
 #settings-container Input {
     width: 75%;
-    border: tall #4c3599;
-    background: #0d1021;
-    color: #d8dcf0;
+    border: tall #1f2740;
+    background: #04050a;
+    color: #dce6f9;
 }
 
 .preset-row {
@@ -152,14 +153,14 @@ Screen {
 
 .preset-button {
     width: 1fr;
-    background: #0d1021;
-    color: #c0caf5;
-    border: solid #3b4261;
+    background: #04050a;
+    color: #c8d6f0;
+    border: solid #1f2740;
     margin: 0 1;
 }
 
-.preset-button:hover { background: #1a1d3a; border: solid #7aa2f7; }
-.preset-button:focus { background: #221c4a; border: solid #bb9af7; }
+.preset-button:hover { background: #0b1020; border: solid #5a7bc2; }
+.preset-button:focus { background: #0f162c; border: solid #a5c4ff; }
 
 /* ── Intro animée ───────────────────────────────────────────── */
 #intro-container {
@@ -167,12 +168,13 @@ Screen {
     height: 100%;
     padding: 2 6;
     layout: vertical;
+    background: #000000;
 }
 
 #intro-text {
     height: auto;
     min-height: 3;
-    color: #c0caf5;
+    color: #dce6f9;
     text-style: bold;
     margin-bottom: 1;
 }
@@ -183,16 +185,17 @@ Screen {
 }
 
 #intro-hint {
-    color: #565f89;
+    color: #3a4566;
     text-align: center;
     dock: bottom;
     height: 1;
 }
 
-/* ── Écran de Jeu (2 colonnes) ──────────────────────────────── */
+/* ── Écran de Jeu (2 colonnes noir abyssal) ─────────────────── */
 #game-main {
     width: 100%;
     height: 1fr;
+    background: #000000;
 }
 
 #left-pane {
@@ -209,16 +212,21 @@ Screen {
 
 #story-scroll {
     height: 1fr;
-    background: #0b0d1a;
-    border: solid #3b4261;
+    background: #030408;
+    border: solid #1a2138;
     padding: 1 2;
-    scrollbar-color: #4c3599;
-    scrollbar-background: #070812;
+    scrollbar-color: #2c3a63;
+    scrollbar-background: #000000;
+}
+
+#story-scroll.in-dialogue {
+    background: #040814;
+    border: double #6b93e0;
 }
 
 #story-view {
     width: 100%;
-    color: #d8dcf0;
+    color: #dce6f9;
 }
 
 #quick-actions {
@@ -230,39 +238,58 @@ Screen {
     width: 1fr;
     min-width: 9;
     height: 3;
-    background: #0d1021;
-    color: #c0caf5;
-    border: solid #3b4261;
+    background: #04050a;
+    color: #c8d6f0;
+    border: solid #1a2138;
     margin: 0 1 0 0;
 }
 
 .quick-btn:hover {
-    background: #1a1d3a;
-    border: solid #7aa2f7;
+    background: #0b1020;
+    border: solid #5a7bc2;
 }
 
 .quick-btn:focus {
-    background: #221c4a;
-    border: solid #bb9af7;
+    background: #0f162c;
+    border: solid #a5c4ff;
+}
+
+#dialogue-banner {
+    display: none;
+    height: auto;
+    background: #071024;
+    border-left: thick #6b93e0;
+    color: #dce6f9;
+    padding: 0 1;
+    margin-top: 1;
+}
+
+#dialogue-banner.visible {
+    display: block;
 }
 
 #terminal-input {
-    border: tall #6d4aff;
-    background: #0d1021;
+    border: tall #1f2740;
+    background: #04050a;
     color: #ffffff;
     margin-top: 1;
 }
 
 #terminal-input:focus {
-    border: tall #bb9af7;
+    border: tall #88a8e8;
+}
+
+#terminal-input.in-dialogue {
+    border: tall #6b93e0;
+    background: #060d1f;
 }
 
 /* ── Panneau droit : Illustration + Fiche + Journal ─────────── */
 #scene-frame {
     height: auto;
     max-height: 18;
-    background: #070812;
-    border: double #4c3599;
+    background: #000000;
+    border: double #1f2740;
     padding: 0 1;
     content-align: center middle;
     overflow: hidden;
@@ -275,34 +302,34 @@ Screen {
 
 #hud-card {
     height: auto;
-    background: #0d1021;
-    border: solid #6d4aff;
+    background: #04050a;
+    border: solid #243052;
     padding: 0 1;
     margin-top: 1;
 }
 
 #terminal-history {
     height: 1fr;
-    background: #0b0d1a;
-    border: solid #2a2f4a;
-    color: #9aa5ce;
+    background: #030408;
+    border: solid #141929;
+    color: #7c8cb3;
     margin-top: 1;
     padding: 0 1;
-    scrollbar-color: #4c3599;
-    scrollbar-background: #070812;
+    scrollbar-color: #2c3a63;
+    scrollbar-background: #000000;
 }
 
 /* ── Modales (Menu, Inventaire, Relations, Chronique) ───────── */
 InGameMenu, InventoryModal, RelationsModal, CharacterModal {
     align: center middle;
-    background: rgba(7, 8, 18, 0.85);
+    background: rgba(0, 0, 0, 0.88);
 }
 
 #menu-dialog {
     width: 50;
     height: auto;
-    border: double #6d4aff;
-    background: #0d1021;
+    border: double #2c3a63;
+    background: #04050a;
     padding: 1 2;
     align: center middle;
 }
@@ -310,8 +337,8 @@ InGameMenu, InventoryModal, RelationsModal, CharacterModal {
 #modal-panel {
     width: 68;
     height: 78%;
-    border: double #6d4aff;
-    background: #0d1021;
+    border: double #2c3a63;
+    background: #04050a;
     padding: 1 2;
     align: center middle;
 }
@@ -322,38 +349,38 @@ InGameMenu, InventoryModal, RelationsModal, CharacterModal {
 }
 
 #char-summary {
-    background: #070812;
-    border: solid #3b4261;
+    background: #000000;
+    border: solid #1a2138;
     padding: 1 2;
     margin-bottom: 1;
 }
 
 #modal-scroll {
     height: 1fr;
-    background: #070812;
-    border: solid #2a2f4a;
+    background: #000000;
+    border: solid #141929;
     padding: 1;
     margin-bottom: 1;
 }
 
 .item-button {
     width: 100%;
-    background: #0d1021;
-    color: #c0caf5;
-    border: solid #3b4261;
+    background: #04050a;
+    color: #dce6f9;
+    border: solid #1a2138;
     margin-bottom: 1;
     content-align: left middle;
 }
 
 .item-button:hover {
-    background: #1a1d3a;
-    border: solid #d4af37;
+    background: #0b1020;
+    border: solid #c4a862;
     color: #ffffff;
 }
 
 .rel-card {
-    background: #0d1021;
-    border: solid #3b4261;
+    background: #04050a;
+    border: solid #1a2138;
     padding: 1 2;
     margin-bottom: 1;
 }

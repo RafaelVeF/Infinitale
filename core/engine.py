@@ -1,4 +1,4 @@
-"""Moteur de règles déterministe d'Infinitale (PV, Or, Lieu, Inventaire, Relations, Historique)."""
+"""Moteur de règles déterministe d'Infinitale (PV, Or, Lieu, Inventaire, Relations, Dialogue)."""
 
 from dataclasses import dataclass, field
 import json
@@ -7,18 +7,54 @@ from typing import Any
 
 GOLD_ITEM_RE = re.compile(r"^\d*\s*pi[èe]ces?\s+d['’]or$\vert{}^or$", re.IGNORECASE)
 
+# Table de conversion ASCII -> Fraktur gras (Gothique Unicode)
+_GOTHIC_UPPER = "𝔄𝔅ℭ𝔇𝔈𝔉𝔊ℌℑ𝔍𝔎𝔏𝔐𝔑𝔒𝔓𝔔ℜ𝔖𝔗𝔘𝔙𝔚𝔛𝔜ℨ"
+_GOTHIC_LOWER = "𝔞𝔟𝔠𝔡𝔢𝔣𝔤𝔥𝔦𝔧𝔨𝔩𝔪𝔫𝔬𝔭𝔮𝔯𝔰𝔱𝔲𝔳𝔴𝔵𝔶𝔷"
+_ACCENT_FOLD = str.maketrans(
+    "àâäéèêëîïôöùûüçÀÂÄÉÈÊËÎÏÔÖÙÛÜÇ",
+    "aaaeeeeiioouuucAAAEEEEIIOOUUUC",
+)
+
+
+def to_gothic(text: str) -> str:
+    """Convertit les lettres latines en caractères gothiques Fraktur."""
+    folded = text.translate(_ACCENT_FOLD)
+    out: list[str] = []
+    for ch in folded:
+        if "A" <= ch <= "Z":
+            out.append(_GOTHIC_UPPER[ord(ch) - ord("A")])
+        elif "a" <= ch <= "z":
+            out.append(_GOTHIC_LOWER[ord(ch) - ord("a")])
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def stylize_dropcap(text: str) -> str:
+    """Met en valeur la première lettre d'une narration en lettrine gothique colorée."""
+    stripped = text.lstrip()
+    if not stripped:
+        return text
+    lead_ws = text[: len(text) - len(stripped)]
+    first = stripped[0]
+    rest = stripped[1:]
+    if first.isalpha():
+        gothic_first = to_gothic(first.upper())
+        return f"{lead_ws}[bold #a5c4ff on #0d152a] {gothic_first} [/bold #a5c4ff on #0d152a] {rest}"
+    return text
+
 
 def relation_status(score: int) -> tuple[str, str]:
     """Retourne (libellé, couleur hex) pour un score de relation entre -100 et +100."""
     if score <= -60:
-        return ("Haine jurée", "#e06c75")
+        return ("Haine jurée", "#d9536f")
     if score <= -20:
-        return ("Hostile", "#f7768e")
+        return ("Hostile", "#c46b7d")
     if score < 20:
-        return ("Neutre", "#9aa5ce")
+        return ("Neutre", "#8b9bb8")
     if score < 60:
         return ("Amical", "#7aa2f7")
-    return ("Dévoué", "#58a67d")
+    return ("Dévoué", "#73b89a")
 
 
 def relation_gauge(score: int, width: int = 12) -> str:
@@ -28,7 +64,7 @@ def relation_gauge(score: int, width: int = 12) -> str:
     filled = int(round(ratio * width))
     empty = width - filled
     _, color = relation_status(clamped)
-    return f"[{color}]{'━' * filled}[/{color}][#2a2f4a]{'─' * empty}[/#2a2f4a]"
+    return f"[{color}]{'━' * filled}[/{color}][#1a1f30]{'─' * empty}[/#1a1f30]"
 
 
 @dataclass
@@ -45,6 +81,7 @@ class PlayerState:
     relations: dict[str, dict[str, Any]] = field(default_factory=dict)
     history: list[str] = field(default_factory=lambda: ["Réveil dans une cave humide."])
     scene_tag: str = "cave"
+    dialogue_with: str | None = None
     is_dead: bool = False
 
     def to_dict(self) -> dict[str, Any]:
@@ -60,6 +97,7 @@ class PlayerState:
             "relations": {k: dict(v) for k, v in self.relations.items()},
             "history": list(self.history),
             "scene_tag": self.scene_tag,
+            "dialogue_with": self.dialogue_with,
             "is_dead": self.is_dead,
         }
 
@@ -89,6 +127,8 @@ class PlayerState:
             if isinstance(raw_hist, list)
             else ["Réveil dans une cave humide."]
         )
+        raw_dlg = data.get("dialogue_with")
+        dialogue_with = str(raw_dlg).strip() if isinstance(raw_dlg, str) and raw_dlg.strip() else None
         return cls(
             name=str(data.get("name", "Héros")),
             hp=hp,
@@ -100,27 +140,28 @@ class PlayerState:
             relations=relations,
             history=history,
             scene_tag=str(data.get("scene_tag", "cave")),
+            dialogue_with=dialogue_with,
             is_dead=bool(data.get("is_dead", hp <= 0)),
         )
 
     def hp_bar(self, width: int = 12) -> str:
-        """Génère une barre de vie visuelle colorée."""
+        """Génère une barre de vie visuelle sobre."""
         ratio = self.hp / max(1, self.max_hp)
         filled = int(round(ratio * width))
         empty = width - filled
-        color = "#58a67d" if ratio > 0.5 else ("#d4af37" if ratio > 0.25 else "#e06c75")
-        return f"[{color}]{'█' * filled}[/{color}][#2a2f4a]{'░' * empty}[/#2a2f4a]"
+        color = "#6ea894" if ratio > 0.5 else ("#c4a862" if ratio > 0.25 else "#d9536f")
+        return f"[{color}]{'█' * filled}[/{color}][#1a1f30]{'░' * empty}[/#1a1f30]"
 
     def format_hud_card(self) -> str:
         """Formate la fiche compacte affichée dans le panneau latéral droit."""
         return (
-            f"[bold #c0caf5]{self.name}[/bold #c0caf5]  "
+            f"[bold #dce6f9]{self.name}[/bold #dce6f9]  "
             f"[dim]Tour {self.turn}[/dim]\n"
             f"PV  {self.hp_bar()} [b]{self.hp}/{self.max_hp}[/b]\n"
-            f"Or  [bold #d4af37]{self.gold} po[/bold #d4af37]  │  "
-            f"Sac [bold #7aa2f7]{len(self.inventory)}[/bold #7aa2f7]  │  "
-            f"PNJ [bold #bb9af7]{len(self.relations)}[/bold #bb9af7]\n"
-            f"[dim]Lieu :[/dim] [bold #bb9af7]{self.location}[/bold #bb9af7]"
+            f"Or  [bold #c4a862]{self.gold} po[/bold #c4a862]  |  "
+            f"Sac [bold #88a8e8]{len(self.inventory)}[/bold #88a8e8]  |  "
+            f"PNJ [bold #a5b4fc]{len(self.relations)}[/bold #a5b4fc]\n"
+            f"[dim]Lieu :[/dim] [bold #a5c4ff]{self.location}[/bold #a5c4ff]"
         )
 
     def state_context_for_llm(self) -> str:
@@ -135,9 +176,10 @@ class PlayerState:
             rel_text = ", ".join(rel_parts)
         else:
             rel_text = "aucune"
+        dlg_text = self.dialogue_with or "aucun"
         return (
             f"[ÉTAT ACTUEL : Tour={self.turn}, PV={self.hp}/{self.max_hp}, Or={self.gold}, "
-            f"Lieu={self.location}, Inventaire=[{inv_text}], Relations=[{rel_text}]]"
+            f"Lieu={self.location}, Dialogue={dlg_text}, Inventaire=[{inv_text}], Relations=[{rel_text}]]"
         )
 
 
@@ -206,7 +248,18 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> list[str]
     if isinstance(scene_tag, str) and scene_tag.strip():
         state.scene_tag = scene_tag.strip().lower()[:30]
 
-    # 5. Ajout d'objets
+    # 5. Phase de dialogue active (ou fin de dialogue)
+    if "dialogue_with" in effects:
+        raw_dlg = effects.get("dialogue_with")
+        new_dlg = str(raw_dlg).strip()[:35] if isinstance(raw_dlg, str) and raw_dlg.strip() else None
+        if new_dlg != state.dialogue_with:
+            if new_dlg:
+                events.append(f"Dialogue : {new_dlg}")
+            elif state.dialogue_with:
+                events.append(f"Fin du dialogue ({state.dialogue_with})")
+            state.dialogue_with = new_dlg
+
+    # 6. Ajout d'objets
     add_items = effects.get("add_items")
     if isinstance(add_items, list):
         existing_lower = {i.lower() for i in state.inventory}
@@ -219,7 +272,7 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> list[str]
                 existing_lower.add(name.lower())
                 events.append(f"+ Objet : {name}")
 
-    # 6. Retrait d'objets
+    # 7. Retrait d'objets
     remove_items = effects.get("remove_items")
     if isinstance(remove_items, list):
         to_remove = {str(i).strip().lower() for i in remove_items if str(i).strip()}
@@ -232,7 +285,7 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> list[str]
                     kept.append(inv_item)
             state.inventory = kept
 
-    # 7. Relations PNJ / Créatures
+    # 8. Relations PNJ / Créatures (avec renommage automatique si identité révélée)
     rel_deltas = effects.get("relations_delta")
     if isinstance(rel_deltas, list):
         for entry in rel_deltas:
@@ -241,27 +294,38 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> list[str]
             npc = str(entry.get("name", "")).strip()[:35]
             if not npc:
                 continue
+            rename_from = str(entry.get("rename_from", "")).strip()
             delta_r = int(entry.get("delta", 0)) if isinstance(entry.get("delta"), (int, float)) else 0
             note = str(entry.get("note", "")).strip()[:80]
-            # Recherche insensible à la casse
+
+            migrated_data: dict[str, Any] | None = None
+            if rename_from and rename_from.lower() != npc.lower():
+                old_key = next((k for k in state.relations if k.lower() == rename_from.lower()), None)
+                if old_key is not None:
+                    migrated_data = state.relations.pop(old_key)
+                    events.append(f"Identité révélée : {old_key} -> {npc}")
+                    if state.dialogue_with and state.dialogue_with.lower() == old_key.lower():
+                        state.dialogue_with = npc
+
             existing_key = next((k for k in state.relations if k.lower() == npc.lower()), None)
             key = existing_key or npc
-            current = state.relations.get(key, {"score": 0, "note": ""})
-            new_score = max(-100, min(100, int(current["score"]) + delta_r))
+            base = migrated_data or state.relations.get(key, {"score": 0, "note": ""})
+            new_score = max(-100, min(100, int(base["score"]) + delta_r))
             state.relations[key] = {
                 "score": new_score,
-                "note": note or current.get("note", ""),
+                "note": note or base.get("note", ""),
             }
             label, _ = relation_status(new_score)
             if delta_r != 0:
-                events.append(f"Relation {key} ({delta_r:+d} → {label})")
-            elif existing_key is None:
+                events.append(f"Relation {key} ({delta_r:+d} -> {label})")
+            elif existing_key is None and migrated_data is None:
                 events.append(f"Rencontre : {key} ({label})")
 
-    # 8. Mort du personnage
+    # 9. Mort du personnage
     if state.hp <= 0 or bool(effects.get("game_over", False)):
         state.hp = 0
         state.is_dead = True
+        state.dialogue_with = None
         events.append("MORT DU PERSONNAGE")
 
     for ev in events:

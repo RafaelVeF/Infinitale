@@ -16,6 +16,8 @@ from core.engine import (
     apply_turn_effects,
     relation_gauge,
     relation_status,
+    stylize_dropcap,
+    to_gothic,
 )
 from data.intro_frames import INTRO_FRAMES
 from ui.image_renderer import get_assets_path, load_image, load_scene_image
@@ -31,17 +33,17 @@ TITLE_ART = r"""
  |___||_| |_||_| |_||_| |_||_| \__|\__,_||_| \___|
 """
 
-GLOW_CYCLE = ["#bb9af7", "#9d7cd8", "#7aa2f7", "#c0caf5", "#9d7cd8"]
-FOG_GLYPHS = [" ", " ", " ", "░", "▒", "·", "✧", "✦", " "]
+GLOW_CYCLE = ["#dce6f9", "#a5c4ff", "#7aa2f7", "#8da4d6", "#a5c4ff"]
+FOG_GLYPHS = [" ", " ", " ", " ", "░", "▒", "·", ".", " "]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# WIDGET D'AMBIANCE : Brume & Particules arcaniques dérivantes
+# WIDGET D'AMBIANCE : Brume nocturne & poussière froide
 # ─────────────────────────────────────────────────────────────────────────────
 
 
 class AmbientFogBar(Static):
-    """Bandeau atmosphérique animé (brume nocturne + particules scintillantes)."""
+    """Bandeau atmosphérique sombre (brume nocturne dérivante, sans emoji)."""
 
     def __init__(self, **kwargs) -> None:
         super().__init__("", **kwargs)
@@ -49,7 +51,7 @@ class AmbientFogBar(Static):
         self._seed_strip = [random.choice(FOG_GLYPHS) for _ in range(160)]
 
     def on_mount(self) -> None:
-        self.set_interval(0.35, self._tick_fog)
+        self.set_interval(0.4, self._tick_fog)
         self._tick_fog()
 
     def _tick_fog(self) -> None:
@@ -59,15 +61,16 @@ class AmbientFogBar(Static):
         chars = []
         for i in range(width):
             ch = self._seed_strip[(i + offset) % len(self._seed_strip)]
-            if ch in ("✦", "✧") and (i + self._tick) % 5 == 0:
-                chars.append(f"[#bb9af7]{ch}[/#bb9af7]")
-            elif ch == "·":
-                chars.append("[#7aa2f7]·[/#7aa2f7]")
+            if ch == "·" and (i + self._tick) % 4 == 0:
+                chars.append("[#88a8e8]·[/#88a8e8]")
+            elif ch == ".":
+                chars.append("[#2a3554].[/#2a3554]")
             elif ch in ("░", "▒"):
-                chars.append(f"[#1e2340]{ch}[/#1e2340]")
+                chars.append(f"[#0e1222]{ch}[/#0e1222]")
             else:
                 chars.append(" ")
         self.update("".join(chars))
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # MODALES : Menu en jeu, Inventaire, Relations PNJ, Chronique
@@ -75,17 +78,17 @@ class AmbientFogBar(Static):
 
 
 class InGameMenu(ModalScreen):
-    """Menu pause en jeu : 'Retour au Menu' ramène à l'écran titre."""
+    """Menu pause en jeu : Retour au Menu ramène à l'écran titre."""
 
     BINDINGS = [Binding("escape", "dismiss_menu", "Fermer")]
 
     def compose(self) -> ComposeResult:
         with Container(id="menu-dialog"):
-            yield Static("[bold #bb9af7]══ MENU ══[/bold #bb9af7]\n", classes="title-text")
-            yield Button("Continuer", id="btn_continue", classes="menu-button")
-            yield Button("Sauvegarder", id="btn_save", classes="menu-button")
-            yield Button("Configuration IA", id="btn_ai", classes="menu-button")
-            yield Button("Retour au Menu Principal", id="btn_to_main", classes="menu-button")
+            yield Static(f"[bold #a5c4ff]── {to_gothic('Menu')} ──[/bold #a5c4ff]\n", classes="title-text")
+            yield Button(to_gothic("Continuer"), id="btn_continue", classes="menu-button")
+            yield Button(to_gothic("Sauvegarder"), id="btn_save", classes="menu-button")
+            yield Button(to_gothic("Configuration IA"), id="btn_ai", classes="menu-button")
+            yield Button(to_gothic("Retour au Menu"), id="btn_to_main", classes="menu-button")
 
     def action_dismiss_menu(self) -> None:
         self.dismiss(None)
@@ -102,7 +105,7 @@ class InGameMenu(ModalScreen):
 
 
 class InventoryModal(ModalScreen):
-    """Affiche le sac du joueur ; cliquer sur un objet pré-remplit une action."""
+    """Affiche la besace du joueur ; cliquer sur un objet pré-remplit une action."""
 
     BINDINGS = [Binding("escape", "close_modal", "Fermer")]
 
@@ -113,8 +116,8 @@ class InventoryModal(ModalScreen):
     def compose(self) -> ComposeResult:
         with Container(id="modal-panel"):
             yield Static(
-                f"[bold #bb9af7]══ BESACE DE {self.player.name.upper()} ══[/bold #bb9af7]\n"
-                f"[dim]Or : [bold #d4af37]{self.player.gold} po[/bold #d4af37] — Cliquez un objet pour l'utiliser[/dim]",
+                f"[bold #a5c4ff]── {to_gothic('Besace de ' + self.player.name)} ──[/bold #a5c4ff]\n"
+                f"[dim]Or : [bold #c4a862]{self.player.gold} po[/bold #c4a862] — Cliquez un objet pour l'utiliser[/dim]",
                 classes="modal-header",
             )
             with VerticalScroll(id="modal-scroll"):
@@ -122,8 +125,8 @@ class InventoryModal(ModalScreen):
                     yield Static("[dim]Votre besace est vide.[/dim]", classes="modal-empty")
                 else:
                     for idx, item in enumerate(self.player.inventory):
-                        yield Button(f"◆ {item}", id=f"use_item_{idx}", classes="item-button")
-            yield Button("Fermer", id="btn_close_inv", classes="menu-button")
+                        yield Button(f"- {item}", id=f"use_item_{idx}", classes="item-button")
+            yield Button(to_gothic("Fermer"), id="btn_close_inv", classes="menu-button")
 
     def action_close_modal(self) -> None:
         self.dismiss(None)
@@ -150,14 +153,14 @@ class RelationsModal(ModalScreen):
     def compose(self) -> ComposeResult:
         with Container(id="modal-panel"):
             yield Static(
-                f"[bold #bb9af7]══ RELATIONS DE {self.player.name.upper()} ══[/bold #bb9af7]\n"
-                "[dim]Vos actes forgent alliances et rancunes durables.[/dim]",
+                f"[bold #a5c4ff]── {to_gothic('Relations')} ──[/bold #a5c4ff]\n"
+                "[dim]Alliances, méfiances et rancunes enregistrées.[/dim]",
                 classes="modal-header",
             )
             with VerticalScroll(id="modal-scroll"):
                 if not self.player.relations:
                     yield Static(
-                        "[dim]Vous n'avez encore noué aucune relation notable.[/dim]",
+                        "[dim]Aucune rencontre notable enregistrée.[/dim]",
                         classes="modal-empty",
                     )
                 else:
@@ -171,14 +174,14 @@ class RelationsModal(ModalScreen):
                         note = info.get("note", "")
                         label, color = relation_status(score)
                         gauge = relation_gauge(score, width=14)
-                        note_line = f"\n[dim]  ↳ {note}[/dim]" if note else ""
+                        note_line = f"\n[dim]  | {note}[/dim]" if note else ""
                         yield Static(
-                            f"[bold #c0caf5]{npc}[/bold #c0caf5]  "
+                            f"[bold #dce6f9]{npc}[/bold #dce6f9]  "
                             f"[{color}][b]{label}[/b] ({score:+d})[/{color}]\n"
                             f"  {gauge}{note_line}",
                             classes="rel-card",
                         )
-            yield Button("Fermer", id="btn_close_rel", classes="menu-button")
+            yield Button(to_gothic("Fermer"), id="btn_close_rel", classes="menu-button")
 
     def action_close_modal(self) -> None:
         self.app.pop_screen()
@@ -198,23 +201,23 @@ class CharacterModal(ModalScreen):
         self.player = player
 
     def compose(self) -> ComposeResult:
-        history_lines = "\n".join(f"• {entry}" for entry in reversed(self.player.history))
+        history_lines = "\n".join(f"- {entry}" for entry in reversed(self.player.history))
         with Container(id="modal-panel"):
             yield Static(
-                f"[bold #bb9af7]══ CHRONIQUE DE {self.player.name.upper()} ══[/bold #bb9af7]",
+                f"[bold #a5c4ff]── {to_gothic('Chronique de ' + self.player.name)} ──[/bold #a5c4ff]",
                 classes="modal-header",
             )
             yield Static(
                 f"PV : {self.player.hp_bar(16)} [b]{self.player.hp}/{self.player.max_hp}[/b]\n"
-                f"Or : [bold #d4af37]{self.player.gold} po[/bold #d4af37]   │   "
-                f"Tour : [b]{self.player.turn}[/b]   │   "
-                f"Lieu : [bold #7aa2f7]{self.player.location}[/bold #7aa2f7]",
+                f"Or : [bold #c4a862]{self.player.gold} po[/bold #c4a862]   |   "
+                f"Tour : [b]{self.player.turn}[/b]   |   "
+                f"Lieu : [bold #88a8e8]{self.player.location}[/bold #88a8e8]",
                 id="char-summary",
             )
             yield Static("[dim]Derniers événements :[/dim]", classes="field-label")
             with VerticalScroll(id="modal-scroll"):
                 yield Static(history_lines or "[dim]Aucun événement.[/dim]", id="history-list")
-            yield Button("Fermer", id="btn_close_char", classes="menu-button")
+            yield Button(to_gothic("Fermer"), id="btn_close_char", classes="menu-button")
 
     def action_close_modal(self) -> None:
         self.app.pop_screen()
@@ -237,12 +240,12 @@ class SaveSlotsScreen(Screen):
     def compose(self) -> ComposeResult:
         yield AmbientFogBar(id="ambient-fog")
         with Vertical(id="slots-container"):
-            yield Static("[bold #bb9af7]══ SLOTS DE SAUVEGARDE ══[/bold #bb9af7]", classes="title-text")
+            yield Static(f"[bold #a5c4ff]── {to_gothic('Slots de Sauvegarde')} ──[/bold #a5c4ff]", classes="title-text")
             with VerticalScroll(id="slots-scroll"):
                 yield Static("", id="slots-placeholder")
             with Horizontal(classes="preset-row"):
-                yield Button("Nouvelle Partie", id="btn_slot_new", classes="menu-button")
-                yield Button("Retour", id="btn_slot_back", classes="menu-button")
+                yield Button(to_gothic("Nouvelle Partie"), id="btn_slot_new", classes="menu-button")
+                yield Button(to_gothic("Retour"), id="btn_slot_back", classes="menu-button")
 
     def on_mount(self) -> None:
         self._populate_slots()
@@ -265,16 +268,16 @@ class SaveSlotsScreen(Screen):
             turn = ps.get("turn", 1)
             loc = ps.get("location", "Inconnu")
             ts = int(save.get("updated_at", 0))
-            date_str = datetime.fromtimestamp(ts).strftime("%d/%m/%Y %H:%M") if ts else "—"
+            date_str = datetime.fromtimestamp(ts).strftime("%d/%m/%Y %H:%M") if ts else "-"
 
             card = Horizontal(
                 Static(
-                    f"[bold #c0caf5]{hero}[/bold #c0caf5]  [dim]({date_str})[/dim]\n"
-                    f"PV [b]{hp}/{max_hp}[/b]  │  Tour [b]{turn}[/b]  │  "
-                    f"[#bb9af7]{loc}[/#bb9af7]",
+                    f"[bold #dce6f9]{hero}[/bold #dce6f9]  [dim]({date_str})[/dim]\n"
+                    f"PV [b]{hp}/{max_hp}[/b]  |  Tour [b]{turn}[/b]  |  "
+                    f"[#88a8e8]{loc}[/#88a8e8]",
                     classes="save-info",
                 ),
-                Button("Charger", id=f"load_slot_{sid}", classes="slot-btn-load"),
+                Button(to_gothic("Charger"), id=f"load_slot_{sid}", classes="slot-btn-load"),
                 Button("Suppr.", id=f"del_slot_{sid}", classes="slot-btn-del"),
                 classes="save-card",
             )
@@ -318,16 +321,16 @@ class AISettingsScreen(Screen):
         cfg = llm_client.get_llm_config()
         yield AmbientFogBar(id="ambient-fog")
         with Vertical(id="settings-container"):
-            yield Static("[bold #bb9af7]══ CONFIGURATION MOTEUR IA ══[/bold #bb9af7]", classes="title-text")
+            yield Static(f"[bold #a5c4ff]── {to_gothic('Configuration IA')} ──[/bold #a5c4ff]", classes="title-text")
             yield Static(
                 f"Mode actif : [b]{cfg['effective_provider'].upper()}[/b]  |  Modèle : [b]{cfg['model']}[/b]",
                 id="ai-status-line",
             )
             with Horizontal(classes="preset-row"):
-                yield Button("Preset: Groq (Gratuit)", id="preset_groq", classes="preset-button")
-                yield Button("Preset: OpenRouter (Gratuit)", id="preset_or", classes="preset-button")
-                yield Button("Preset: Gemini OpenAI", id="preset_gemini", classes="preset-button")
-                yield Button("Preset: Ollama Local", id="preset_ollama", classes="preset-button")
+                yield Button("Groq (Gratuit)", id="preset_groq", classes="preset-button")
+                yield Button("OpenRouter", id="preset_or", classes="preset-button")
+                yield Button("Gemini OpenAI", id="preset_gemini", classes="preset-button")
+                yield Button("Ollama Local", id="preset_ollama", classes="preset-button")
 
             yield Static("URL de base API (laisser vide pour Ollama local) :", classes="field-label")
             yield Input(
@@ -352,8 +355,8 @@ class AISettingsScreen(Screen):
             )
 
             with Horizontal(classes="preset-row"):
-                yield Button("Enregistrer", id="btn_save_ai", classes="menu-button")
-                yield Button("Retour", id="btn_back_ai", classes="menu-button")
+                yield Button(to_gothic("Enregistrer"), id="btn_save_ai", classes="menu-button")
+                yield Button(to_gothic("Retour"), id="btn_back_ai", classes="menu-button")
 
     def action_go_back(self) -> None:
         self.app.pop_screen()
@@ -462,7 +465,7 @@ class IntroScreen(Screen):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# ECRAN DE JEU : Layout 2 colonnes + Brume animée
+# ECRAN DE JEU : Noir abyssal, lettrines gothiques et phases de dialogue
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -492,11 +495,12 @@ class GameScreen(Screen):
                 with VerticalScroll(id="story-scroll"):
                     yield Static("", id="story-view")
                 with Horizontal(id="quick-actions"):
-                    yield Button("◆ Sac", id="btn_quick_inv", classes="quick-btn")
-                    yield Button("♦ Relations", id="btn_quick_rel", classes="quick-btn")
-                    yield Button("✦ Chronique", id="btn_quick_char", classes="quick-btn")
-                    yield Button("❖ Sauver", id="btn_quick_save", classes="quick-btn")
-                    yield Button("☰ Menu", id="btn_quick_menu", classes="quick-btn")
+                    yield Button(to_gothic("Sac"), id="btn_quick_inv", classes="quick-btn")
+                    yield Button(to_gothic("Relations"), id="btn_quick_rel", classes="quick-btn")
+                    yield Button(to_gothic("Chronique"), id="btn_quick_char", classes="quick-btn")
+                    yield Button(to_gothic("Sauver"), id="btn_quick_save", classes="quick-btn")
+                    yield Button(to_gothic("Menu"), id="btn_quick_menu", classes="quick-btn")
+                yield Static("", id="dialogue-banner")
                 yield Input(
                     placeholder="> Décrivez votre action... ('sac', 'rel', 'save', 'menu')",
                     id="terminal-input",
@@ -510,6 +514,39 @@ class GameScreen(Screen):
 
     def _refresh_hud(self) -> None:
         self.query_one("#hud-card", Static).update(self.player.format_hud_card())
+        self._refresh_dialogue_ui()
+
+    def _refresh_dialogue_ui(self) -> None:
+        """Met à jour le bandeau et les couleurs si le joueur est en phase de dialogue."""
+        banner = self.query_one("#dialogue-banner", Static)
+        inp = self.query_one("#terminal-input", Input)
+        story_scroll = self.query_one("#story-scroll", VerticalScroll)
+
+        if self.player.dialogue_with:
+            npc = self.player.dialogue_with
+            rel_info = next(
+                (v for k, v in self.player.relations.items() if k.lower() == npc.lower()),
+                None,
+            )
+            status_suffix = ""
+            if rel_info is not None:
+                lbl, col = relation_status(int(rel_info.get("score", 0)))
+                status_suffix = f"  [{col}]({lbl})[/{col}]"
+
+            banner.update(
+                f"[bold #a5c4ff]{to_gothic('Dialogue')}[/bold #a5c4ff]  —  "
+                f"[bold #dce6f9]{npc}[/bold #dce6f9]{status_suffix}"
+            )
+            banner.add_class("visible")
+            inp.add_class("in-dialogue")
+            story_scroll.add_class("in-dialogue")
+            inp.placeholder = f"> Parler à {npc}..."
+        else:
+            banner.update("")
+            banner.remove_class("visible")
+            inp.remove_class("in-dialogue")
+            story_scroll.remove_class("in-dialogue")
+            inp.placeholder = "> Décrivez votre action... ('sac', 'rel', 'save', 'menu')"
 
     def _refresh_scene_image(self, force: bool = False) -> None:
         tag = self.player.scene_tag or "cave"
@@ -535,7 +572,7 @@ class GameScreen(Screen):
             self.story_content = saved_story
             self.query_one("#story-view", Static).update(self.story_content)
             self.query_one("#story-scroll", VerticalScroll).scroll_end(animate=False)
-            log.write("[#7aa2f7]Partie restaurée.[/#7aa2f7]")
+            log.write("[#88a8e8]Partie restaurée.[/#88a8e8]")
         else:
             llm_client.reset_context()
             self.trigger_ai_action(
@@ -597,7 +634,7 @@ class GameScreen(Screen):
         base_content = self.story_content
         current_response = ""
 
-        story.update(f"{base_content}\n\n[#bb9af7]✦[/#bb9af7]")
+        story.update(f"{base_content}\n\n[#88a8e8]_[/#88a8e8]")
         scroll.scroll_end(animate=False)
 
         try:
@@ -610,20 +647,22 @@ class GameScreen(Screen):
                     self._refresh_hud()
                     self._refresh_scene_image()
                     for ev in events:
-                        color = "#e06c75" if ("MORT" in ev or ev.startswith("-")) else "#d4af37"
-                        if ev.startswith("Relation") or ev.startswith("Rencontre"):
-                            color = "#bb9af7"
-                        log.write(f"[bold {color}]⚡ {ev}[/bold {color}]")
+                        color = "#d9536f" if ("MORT" in ev or ev.startswith("-")) else "#c4a862"
+                        if ev.startswith(("Relation", "Rencontre", "Identité", "Dialogue")):
+                            color = "#a5c4ff"
+                        log.write(f"[bold {color}]:: {ev}[/bold {color}]")
                 elif event_type == "token":
                     current_response += payload
-                    story.update(f"{base_content}\n\n{current_response}[#bb9af7]✦[/#bb9af7]")
+                    rendered = stylize_dropcap(current_response)
+                    story.update(f"{base_content}\n\n{rendered}[#88a8e8]_[/#88a8e8]")
                     scroll.scroll_end(animate=False)
 
-            self.story_content = f"{base_content}\n\n{current_response}".strip()
+            final_rendered = stylize_dropcap(current_response)
+            self.story_content = f"{base_content}\n\n{final_rendered}".strip()
 
             if self.player.is_dead:
                 self.story_content += (
-                    "\n\n[bold #e06c75]══ VOUS AVEZ SUCCOMBÉ À VOS BLESSURES ══[/bold #e06c75]\n"
+                    "\n\n[bold #d9536f]── VOUS AVEZ SUCCOMBÉ À VOS BLESSURES ──[/bold #d9536f]\n"
                     "[dim]Ouvrez le menu (Échap) pour retourner à l'écran titre.[/dim]"
                 )
 
@@ -664,14 +703,16 @@ class GameScreen(Screen):
         log = self.query_one("#terminal-history", RichLog)
 
         if self.player.is_dead:
-            log.write("[bold #e06c75]> Vous êtes mort. Ouvrez le menu pour recommencer.[/bold #e06c75]")
+            log.write("[bold #d9536f]> Vous êtes mort. Ouvrez le menu pour recommencer.[/bold #d9536f]")
             return
 
-        log.write(f"[bold #7aa2f7]>[/bold #7aa2f7] {cmd}")
+        log.write(f"[bold #88a8e8]>[/bold #88a8e8] {cmd}")
 
         story = self.query_one("#story-view", Static)
         scroll = self.query_one("#story-scroll", VerticalScroll)
-        self.story_content = f"{self.story_content}\n\n[#6d4aff]── {cmd} ──[/#6d4aff]"
+        prefix = f'"{cmd}"' if self.player.dialogue_with else f"── {cmd} ──"
+        color = "#a5c4ff" if self.player.dialogue_with else "#5a6b94"
+        self.story_content = f"{self.story_content}\n\n[{color}]{prefix}[/{color}]"
         story.update(self.story_content)
         scroll.scroll_end(animate=False)
 
@@ -689,9 +730,9 @@ class NameInputScreen(Screen):
     def compose(self) -> ComposeResult:
         yield AmbientFogBar(id="ambient-fog")
         with Vertical(id="main-menu-container"):
-            yield Static("Entrez le nom de votre héros :", classes="title-text")
+            yield Static(to_gothic("Nom de votre heros"), classes="title-text")
             yield Input(placeholder="Ex: Arthur...", id="name-input")
-            yield Button("Annuler", id="btn_cancel", classes="menu-button")
+            yield Button(to_gothic("Annuler"), id="btn_cancel", classes="menu-button")
 
     def on_mount(self) -> None:
         self.query_one("#name-input").focus()
@@ -708,12 +749,12 @@ class NameInputScreen(Screen):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# MENU PRINCIPAL (avec lueur pulsée + particules)
+# MENU PRINCIPAL
 # ─────────────────────────────────────────────────────────────────────────────
 
 
 class MainMenuScreen(Screen):
-    """Le menu principal avec navigation au clavier et titre luminescent."""
+    """Le menu principal noir abyssal avec titre luminescent et boutons gothiques."""
 
     BINDINGS = [
         Binding("up", "focus_previous", "Haut"),
@@ -733,10 +774,10 @@ class MainMenuScreen(Screen):
                 f"[dim]Moteur IA : {cfg['effective_provider'].upper()} ({cfg['model']})[/dim]",
                 id="menu-ai-badge",
             )
-            yield Button("Nouvelle Partie", id="btn_new", classes="menu-button")
-            yield Button("Charger une Partie (Slots)", id="btn_load", classes="menu-button")
-            yield Button("Configuration IA (API / Local)", id="btn_ai_cfg", classes="menu-button")
-            yield Button("Quitter", id="btn_quit", classes="menu-button")
+            yield Button(to_gothic("Nouvelle Partie"), id="btn_new", classes="menu-button")
+            yield Button(to_gothic("Charger une Partie"), id="btn_load", classes="menu-button")
+            yield Button(to_gothic("Configuration IA"), id="btn_ai_cfg", classes="menu-button")
+            yield Button(to_gothic("Quitter"), id="btn_quit", classes="menu-button")
 
     def on_mount(self) -> None:
         self.query_one("#btn_new").focus()

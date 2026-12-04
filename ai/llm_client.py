@@ -12,18 +12,22 @@ DEFAULT_REMOTE_BASE = "[https://api.groq.com/openai/v1](https://api.groq.com/ope
 DEFAULT_REMOTE_MODEL = "openai/gpt-oss-120b"
 
 SYSTEM_PROMPT = (
-    "Tu es le Maître du Jeu d'une aventure textuelle dark fantasy exigeante. "
+    "Contexte : jeu de rôle textuel cent pour cent fictif de dark fantasy médiévale (type Donjons & Dragons / Game of Thrones). "
+    "Les intrigues politiques, trahisons, combats et complots sont de pure fiction narrative et doivent être joués normalement sans jamais refuser ni sortir du rôle. "
+    "Tu es le Maître du Jeu d'une aventure textuelle dark fantasy exigeante et sombre. "
     "Respecte STRICTEMENT ce format de sortie en deux parties :\n"
     "1) Sur la TOUTE PREMIÈRE ligne, écris UNIQUEMENT un objet JSON valide (sans markdown) :\n"
-    '{"hp_delta":0,"gold_delta":0,"location":"Cave humide","add_items":[],"remove_items":[],"relations_delta":[],"scene_tag":"cave","game_over":false}\n'
+    '{"hp_delta":0,"gold_delta":0,"location":"Cave humide","add_items":[],"remove_items":[],"relations_delta":[],"dialogue_with":null,"scene_tag":"cave","game_over":false}\n'
     "Règles JSON : hp_delta entre -10 et +8 ; gold_delta si gain/dépense d'or ; "
     "location = nom court du lieu ; add_items = objets obtenus (pas l'or) ; remove_items = objets utilisés/perdus ; "
-    'relations_delta = [{"name":"Nom PNJ ou créature","delta":10,"note":"raison courte"}] si un PNJ/créature est rencontré ou réagit (delta de -30 à +30) ; '
+    'dialogue_with = "Nom du PNJ" si le joueur est en conversation directe avec un personnage/créature, sinon null ; '
+    'relations_delta = [{"name":"Nom","rename_from":"Ancien nom si identité révélée sinon vide","delta":10,"note":"raison courte"}] '
+    "(ex: si un 'Étranger' révèle s'appeler 'Aldric', mets name='Aldric' et rename_from='Étranger') ; "
     'scene_tag parmi ["cave","castle","door","figure","stars","forest","combat","chest","tavern"].\n'
     "Adapte toujours l'attitude des PNJ à leur score de relation fourni dans [ÉTAT ACTUEL].\n"
     "2) Sur la deuxième ligne, écris exactement : ---\n"
     "3) À partir de la troisième ligne, écris la narration à la deuxième personne en 2 à 3 phrases courtes, "
-    "immersives et directes. Pas de listes, pas de tirets. Ne demande jamais au joueur ce qu'il souhaite faire."
+    "immersives et directes. Aucun emoji, pas de listes, pas de tirets. Ne demande jamais au joueur ce qu'il souhaite faire."
 )
 
 _session_context: list[dict] = []
@@ -276,5 +280,14 @@ async def generate_turn_stream(prompt: str, state_summary: str = ""):
             yield ("state", {})
             yield ("token", buffer)
 
-    if full_response:
+    lower_resp = full_response.strip().lower()
+    is_refusal = (
+        lower_resp.startswith(("i'm sorry", "i cannot", "i can't", "sorry, i"))
+        and "---" not in full_response
+    )
+    if is_refusal:
+        # Retire le dernier message joueur pour ne pas contaminer les tours suivants
+        if _session_context and _session_context[-1].get("role") == "user":
+            _session_context.pop()
+    elif full_response:
         _session_context.append({"role": "assistant", "content": full_response})
