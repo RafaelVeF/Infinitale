@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+data/ai_settings.json
+data/saves/*.json
+assets/img/generated/
+build/
+dist/

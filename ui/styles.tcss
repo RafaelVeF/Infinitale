@@ -1,0 +1,172 @@
+Screen {
+    background: black;
+    color: #00ff00;
+}
+
+/* ── Menu Principal ─────────────────────────────────────────── */
+#main-menu-container {
+    align: center middle;
+    width: 100%;
+    height: 100%;
+    padding: 2 4;
+}
+
+.title-text {
+    content-align: center middle;
+    text-style: bold;
+    color: #00ff00;
+    margin-bottom: 1;
+    text-align: center;
+}
+
+#menu-ai-badge {
+    margin-bottom: 2;
+    text-align: center;
+    color: #00aa00;
+}
+
+.menu-button {
+    width: 50%;
+    background: black;
+    color: #00ff00;
+    border: solid #00ff00;
+    margin: 0 0 1 0;
+    content-align: center middle;
+}
+
+.menu-button:hover  { background: #003300; }
+.menu-button:focus  { background: #004d00; border: solid #00ff00; text-style: bold; }
+
+/* ── Configuration IA ───────────────────────────────────────── */
+#settings-container {
+    align: center middle;
+    width: 100%;
+    height: 100%;
+    padding: 1 6;
+}
+
+#ai-status-line {
+    margin-bottom: 1;
+    color: #00cc00;
+    text-align: center;
+}
+
+.field-label {
+    width: 75%;
+    color: #00cc00;
+    margin-top: 1;
+}
+
+#settings-container Input {
+    width: 75%;
+    border: tall #00ff00;
+    background: #001a00;
+    color: #00ff00;
+}
+
+.preset-row {
+    width: 75%;
+    height: auto;
+    align: center middle;
+    margin-top: 1;
+}
+
+.preset-button {
+    width: 1fr;
+    background: black;
+    color: #00ff00;
+    border: solid #00aa00;
+    margin: 0 1;
+}
+
+.preset-button:hover { background: #003300; }
+.preset-button:focus { background: #004d00; border: solid #00ff00; }
+
+/* ── Intro animée ───────────────────────────────────────────── */
+#intro-container {
+    width: 100%;
+    height: 100%;
+    padding: 2 6;
+    layout: vertical;
+}
+
+#intro-text {
+    height: auto;
+    min-height: 3;
+    color: #00ff00;
+    text-style: bold;
+    margin-bottom: 1;
+}
+
+#intro-image {
+    height: 1fr;
+    color: #00cc00;
+    overflow: hidden;
+}
+
+#intro-hint {
+    color: #006600;
+    text-align: center;
+    dock: bottom;
+    height: 1;
+}
+
+/* ── Ecran de Jeu ───────────────────────────────────────────── */
+#game-container {
+    width: 100%;
+    height: 100%;
+    layout: vertical;
+}
+
+#story-scroll {
+    height: 2fr;
+    border: solid #00aa00;
+    padding: 1 2;
+}
+
+#story-view {
+    width: 100%;
+    color: #00ff00;
+}
+
+#terminal-view {
+    height: 1fr;
+    border: solid #00ff00;
+    padding: 0 1;
+    layout: vertical;
+}
+
+#terminal-history {
+    height: 1fr;
+    background: black;
+    color: #00cc00;
+    scrollbar-color: #004400;
+    scrollbar-background: black;
+}
+
+#terminal-input {
+    dock: bottom;
+    border: tall #00ff00;
+    background: #001a00;
+    color: #00ff00;
+    margin-top: 1;
+}
+
+#terminal-input:focus {
+    border: tall #00ff00;
+}
+
+/* ── Modal Menu en Jeu ──────────────────────────────────────── */
+InGameMenu {
+    align: center middle;
+    background: rgba(0, 0, 0, 0.85);
+}
+
+#menu-dialog {
+    width: 50;
+    height: auto;
+    border: double #00ff00;
+    background: black;
+    padding: 1 2;
+    align: center middle;
+}
