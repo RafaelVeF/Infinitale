@@ -12,13 +12,15 @@ DEFAULT_REMOTE_BASE = "[https://api.groq.com/openai/v1](https://api.groq.com/ope
 DEFAULT_REMOTE_MODEL = "openai/gpt-oss-120b"
 
 SYSTEM_PROMPT = (
-    "Tu es le Maître du Jeu d'une aventure textuelle médiévale-fantastique exigeante. "
+    "Tu es le Maître du Jeu d'une aventure textuelle dark fantasy exigeante. "
     "Respecte STRICTEMENT ce format de sortie en deux parties :\n"
     "1) Sur la TOUTE PREMIÈRE ligne, écris UNIQUEMENT un objet JSON valide (sans markdown) :\n"
-    '{"hp_delta":0,"gold_delta":0,"location":"Cave humide","add_items":[],"remove_items":[],"scene_tag":"cave","game_over":false}\n'
-    "Règles JSON : hp_delta entre -10 et +8 selon le danger ou le soin ; gold_delta si gain/dépense d'or ; "
-    "location = nom court du lieu actuel ; add_items = objets obtenus ; remove_items = objets utilisés/perdus ; "
+    '{"hp_delta":0,"gold_delta":0,"location":"Cave humide","add_items":[],"remove_items":[],"relations_delta":[],"scene_tag":"cave","game_over":false}\n'
+    "Règles JSON : hp_delta entre -10 et +8 ; gold_delta si gain/dépense d'or ; "
+    "location = nom court du lieu ; add_items = objets obtenus (pas l'or) ; remove_items = objets utilisés/perdus ; "
+    'relations_delta = [{"name":"Nom PNJ ou créature","delta":10,"note":"raison courte"}] si un PNJ/créature est rencontré ou réagit (delta de -30 à +30) ; '
     'scene_tag parmi ["cave","castle","door","figure","stars","forest","combat","chest","tavern"].\n'
+    "Adapte toujours l'attitude des PNJ à leur score de relation fourni dans [ÉTAT ACTUEL].\n"
     "2) Sur la deuxième ligne, écris exactement : ---\n"
     "3) À partir de la troisième ligne, écris la narration à la deuxième personne en 2 à 3 phrases courtes, "
     "immersives et directes. Pas de listes, pas de tirets. Ne demande jamais au joueur ce qu'il souhaite faire."
@@ -26,19 +28,28 @@ SYSTEM_PROMPT = (
 
 _session_context: list[dict] = []
 
+
+def _clean_url(raw: str) -> str:
+    """Nettoie une URL brute ou formatée en lien Markdown."""
+    val = raw.strip().rstrip("/")
+    if val.startswith("[") and "](" in val:
+        val = val[1 : val.index("](")].strip().rstrip("/")
+    return val
+
+
 _runtime_config: dict = {
-    "provider": "auto",  # "auto" | "ollama" | "remote"
+    "provider": "auto",
     "api_key": (
         os.getenv("API_KEY")
         or os.getenv("INFINITALE_API_KEY")
         or os.getenv("GROQ_API_KEY")
         or ""
     ).strip(),
-    "api_base": (
+    "api_base": _clean_url(
         os.getenv("API_BASE")
         or os.getenv("INFINITALE_API_BASE")
         or DEFAULT_REMOTE_BASE
-    ).strip(),
+    ),
     "model": (
         os.getenv("MODEL")
         or os.getenv("INFINITALE_MODEL")
@@ -59,19 +70,11 @@ def configure_llm(
     if api_key is not None:
         _runtime_config["api_key"] = api_key.strip()
     if api_base is not None and api_base.strip():
-        _runtime_config["api_base"] = api_base.strip().rstrip("/")
+        _runtime_config["api_base"] = _clean_url(api_base)
     if model is not None:
         _runtime_config["model"] = model.strip()
-    if api_base is not None and api_base.strip():
-        _runtime_config["api_base"] = _clean_url(api_base)
     return get_llm_config()
 
-def _clean_url(raw: str) -> str:
-    """Nettoie une URL brute ou formatée en lien Markdown."""
-    val = raw.strip().rstrip("/")
-    if val.startswith("[") and "](" in val:
-        val = val[1 : val.index("](")].strip().rstrip("/")
-    return val
 
 def get_llm_config() -> dict:
     """Retourne la configuration active et le backend effectif."""
@@ -227,11 +230,12 @@ async def generate_turn_stream(prompt: str, state_summary: str = ""):
 
     enriched_prompt = f"{state_summary}\nAction du joueur : {prompt}".strip()
     _session_context.append({"role": "user", "content": enriched_prompt})
+
     # Fenêtre glissante : garde le prompt système + les 12 derniers messages (6 tours)
     if len(_session_context) > 13:
         _session_context = [_session_context[0]] + _session_context[-12:]
-    cfg = get_llm_config()
 
+    cfg = get_llm_config()
     raw_gen = (
         _raw_remote_stream(list(_session_context), cfg)
         if cfg["effective_provider"] == "remote"
@@ -258,7 +262,6 @@ async def generate_turn_stream(prompt: str, state_summary: str = ""):
             if narrative_start:
                 yield ("token", narrative_start)
         elif len(buffer) > 600 and not buffer.lstrip().startswith("{"):
-            # Repli si le modèle n'a pas suivi le préfixe JSON
             yield ("state", {})
             header_parsed = True
             yield ("token", buffer)

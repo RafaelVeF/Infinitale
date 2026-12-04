@@ -1,4 +1,7 @@
 import asyncio
+from datetime import datetime
+import random
+
 from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -8,7 +11,12 @@ from textual.widgets import Button, Input, RichLog, Static
 
 from ai import llm_client
 from core import memory
-from core.engine import PlayerState, apply_turn_effects
+from core.engine import (
+    PlayerState,
+    apply_turn_effects,
+    relation_gauge,
+    relation_status,
+)
 from data.intro_frames import INTRO_FRAMES
 from ui.image_renderer import get_assets_path, load_image, load_scene_image
 
@@ -23,13 +31,51 @@ TITLE_ART = r"""
  |___||_| |_||_| |_||_| |_||_| \__|\__,_||_| \___|
 """
 
+GLOW_CYCLE = ["#bb9af7", "#9d7cd8", "#7aa2f7", "#c0caf5", "#9d7cd8"]
+FOG_GLYPHS = [" ", " ", " ", "░", "▒", "·", "✧", "✦", " "]
+
+
 # ─────────────────────────────────────────────────────────────────────────────
-# MODALES : Menu, Inventaire, Personnage & Chronique
+# WIDGET D'AMBIANCE : Brume & Particules arcaniques dérivantes
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class AmbientFogBar(Static):
+    """Bandeau atmosphérique animé (brume nocturne + particules scintillantes)."""
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__("", **kwargs)
+        self._tick = 0
+        self._seed_strip = [random.choice(FOG_GLYPHS) for _ in range(160)]
+
+    def on_mount(self) -> None:
+        self.set_interval(0.35, self._tick_fog)
+        self._tick_fog()
+
+    def _tick_fog(self) -> None:
+        self._tick += 1
+        width = max(40, self.size.width or 100)
+        offset = self._tick % len(self._seed_strip)
+        chars = []
+        for i in range(width):
+            ch = self._seed_strip[(i + offset) % len(self._seed_strip)]
+            if ch in ("✦", "✧") and (i + self._tick) % 5 == 0:
+                chars.append(f"[#bb9af7]{ch}[/#bb9af7]")
+            elif ch == "·":
+                chars.append("[#7aa2f7]·[/#7aa2f7]")
+            elif ch in ("░", "▒"):
+                chars.append(f"[#1e2340]{ch}[/#1e2340]")
+            else:
+                chars.append(" ")
+        self.update("".join(chars))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# MODALES : Menu en jeu, Inventaire, Relations PNJ, Chronique
 # ─────────────────────────────────────────────────────────────────────────────
 
 
 class InGameMenu(ModalScreen):
-    """Menu pause (Tab / Esc / bouton Menu)."""
+    """Menu pause en jeu : 'Retour au Menu' ramène à l'écran titre."""
 
     BINDINGS = [Binding("escape", "dismiss_menu", "Fermer")]
 
@@ -39,22 +85,20 @@ class InGameMenu(ModalScreen):
             yield Button("Continuer", id="btn_continue", classes="menu-button")
             yield Button("Sauvegarder", id="btn_save", classes="menu-button")
             yield Button("Configuration IA", id="btn_ai", classes="menu-button")
-            yield Button("Quitter", id="btn_quit", classes="menu-button")
+            yield Button("Retour au Menu Principal", id="btn_to_main", classes="menu-button")
 
     def action_dismiss_menu(self) -> None:
-        self.app.pop_screen()
+        self.dismiss(None)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn_continue":
-            self.app.pop_screen()
+            self.dismiss(None)
         elif event.button.id == "btn_save":
-            if isinstance(self.app.screen_stack[-2], GameScreen):
-                self.app.screen_stack[-2].save_progress()
-            self.app.pop_screen()
+            self.dismiss("save")
         elif event.button.id == "btn_ai":
             self.app.push_screen(AISettingsScreen())
-        elif event.button.id == "btn_quit":
-            self.app.exit()
+        elif event.button.id == "btn_to_main":
+            self.dismiss("main_menu")
 
 
 class InventoryModal(ModalScreen):
@@ -94,6 +138,56 @@ class InventoryModal(ModalScreen):
                 self.dismiss(self.player.inventory[idx])
 
 
+class RelationsModal(ModalScreen):
+    """Graphe des relations avec les PNJ et créatures rencontrés."""
+
+    BINDINGS = [Binding("escape", "close_modal", "Fermer")]
+
+    def __init__(self, player: PlayerState) -> None:
+        super().__init__()
+        self.player = player
+
+    def compose(self) -> ComposeResult:
+        with Container(id="modal-panel"):
+            yield Static(
+                f"[bold #bb9af7]══ RELATIONS DE {self.player.name.upper()} ══[/bold #bb9af7]\n"
+                "[dim]Vos actes forgent alliances et rancunes durables.[/dim]",
+                classes="modal-header",
+            )
+            with VerticalScroll(id="modal-scroll"):
+                if not self.player.relations:
+                    yield Static(
+                        "[dim]Vous n'avez encore noué aucune relation notable.[/dim]",
+                        classes="modal-empty",
+                    )
+                else:
+                    sorted_rels = sorted(
+                        self.player.relations.items(),
+                        key=lambda kv: kv[1].get("score", 0),
+                        reverse=True,
+                    )
+                    for npc, info in sorted_rels:
+                        score = int(info.get("score", 0))
+                        note = info.get("note", "")
+                        label, color = relation_status(score)
+                        gauge = relation_gauge(score, width=14)
+                        note_line = f"\n[dim]  ↳ {note}[/dim]" if note else ""
+                        yield Static(
+                            f"[bold #c0caf5]{npc}[/bold #c0caf5]  "
+                            f"[{color}][b]{label}[/b] ({score:+d})[/{color}]\n"
+                            f"  {gauge}{note_line}",
+                            classes="rel-card",
+                        )
+            yield Button("Fermer", id="btn_close_rel", classes="menu-button")
+
+    def action_close_modal(self) -> None:
+        self.app.pop_screen()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "btn_close_rel":
+            self.app.pop_screen()
+
+
 class CharacterModal(ModalScreen):
     """Fiche personnage détaillée et chronique des événements."""
 
@@ -131,6 +225,86 @@ class CharacterModal(ModalScreen):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# ECRAN MULTI-SLOTS DE SAUVEGARDE
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class SaveSlotsScreen(Screen):
+    """Affiche tous les slots de sauvegarde (charger ou supprimer)."""
+
+    BINDINGS = [Binding("escape", "go_back", "Retour")]
+
+    def compose(self) -> ComposeResult:
+        yield AmbientFogBar(id="ambient-fog")
+        with Vertical(id="slots-container"):
+            yield Static("[bold #bb9af7]══ SLOTS DE SAUVEGARDE ══[/bold #bb9af7]", classes="title-text")
+            with VerticalScroll(id="slots-scroll"):
+                yield Static("", id="slots-placeholder")
+            with Horizontal(classes="preset-row"):
+                yield Button("Nouvelle Partie", id="btn_slot_new", classes="menu-button")
+                yield Button("Retour", id="btn_slot_back", classes="menu-button")
+
+    def on_mount(self) -> None:
+        self._populate_slots()
+
+    def _populate_slots(self) -> None:
+        scroll = self.query_one("#slots-scroll", VerticalScroll)
+        scroll.remove_children()
+        saves = memory.list_saves()
+
+        if not saves:
+            scroll.mount(Static("[dim]Aucune sauvegarde disponible.[/dim]", classes="modal-empty"))
+            return
+
+        for save in saves:
+            sid = str(save.get("id", ""))
+            ps = save.get("player_state") or {}
+            hero = ps.get("name") or save.get("name", "Héros")
+            hp = ps.get("hp", 20)
+            max_hp = ps.get("max_hp", 20)
+            turn = ps.get("turn", 1)
+            loc = ps.get("location", "Inconnu")
+            ts = int(save.get("updated_at", 0))
+            date_str = datetime.fromtimestamp(ts).strftime("%d/%m/%Y %H:%M") if ts else "—"
+
+            card = Horizontal(
+                Static(
+                    f"[bold #c0caf5]{hero}[/bold #c0caf5]  [dim]({date_str})[/dim]\n"
+                    f"PV [b]{hp}/{max_hp}[/b]  │  Tour [b]{turn}[/b]  │  "
+                    f"[#bb9af7]{loc}[/#bb9af7]",
+                    classes="save-info",
+                ),
+                Button("Charger", id=f"load_slot_{sid}", classes="slot-btn-load"),
+                Button("Suppr.", id=f"del_slot_{sid}", classes="slot-btn-del"),
+                classes="save-card",
+            )
+            scroll.mount(card)
+
+    def action_go_back(self) -> None:
+        self.app.pop_screen()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        btn_id = event.button.id or ""
+        if btn_id == "btn_slot_back":
+            self.app.pop_screen()
+        elif btn_id == "btn_slot_new":
+            self.app.push_screen(NameInputScreen())
+        elif btn_id.startswith("load_slot_"):
+            sid = btn_id.replace("load_slot_", "")
+            data = memory.load_save(sid)
+            if data:
+                if data.get("story_content"):
+                    self.app.switch_screen(GameScreen(save_data=data))
+                else:
+                    self.app.switch_screen(IntroScreen(save_data=data))
+        elif btn_id.startswith("del_slot_"):
+            sid = btn_id.replace("del_slot_", "")
+            if memory.delete_save(sid):
+                self.app.notify(f"Sauvegarde {sid} supprimée.", title="Slots")
+                self._populate_slots()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # ECRAN CONFIGURATION IA
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -142,6 +316,7 @@ class AISettingsScreen(Screen):
 
     def compose(self) -> ComposeResult:
         cfg = llm_client.get_llm_config()
+        yield AmbientFogBar(id="ambient-fog")
         with Vertical(id="settings-container"):
             yield Static("[bold #bb9af7]══ CONFIGURATION MOTEUR IA ══[/bold #bb9af7]", classes="title-text")
             yield Static(
@@ -287,7 +462,7 @@ class IntroScreen(Screen):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# ECRAN DE JEU : Layout 2 colonnes Dark Fantasy Core
+# ECRAN DE JEU : Layout 2 colonnes + Brume animée
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -311,22 +486,22 @@ class GameScreen(Screen):
         self._last_scene_tag = ""
 
     def compose(self) -> ComposeResult:
+        yield AmbientFogBar(id="ambient-fog")
         with Horizontal(id="game-main"):
-            # ── Colonne gauche : Chronique + Boutons rapides + Commande ──
             with Vertical(id="left-pane"):
                 with VerticalScroll(id="story-scroll"):
                     yield Static("", id="story-view")
                 with Horizontal(id="quick-actions"):
                     yield Button("◆ Sac", id="btn_quick_inv", classes="quick-btn")
-                    yield Button("✦ Perso & Chronique", id="btn_quick_char", classes="quick-btn")
+                    yield Button("♦ Relations", id="btn_quick_rel", classes="quick-btn")
+                    yield Button("✦ Chronique", id="btn_quick_char", classes="quick-btn")
                     yield Button("❖ Sauver", id="btn_quick_save", classes="quick-btn")
                     yield Button("☰ Menu", id="btn_quick_menu", classes="quick-btn")
                 yield Input(
-                    placeholder="> Décrivez votre action...",
+                    placeholder="> Décrivez votre action... ('sac', 'rel', 'save', 'menu')",
                     id="terminal-input",
                 )
 
-            # ── Colonne droite : Illustration + Fiche Perso + Journal ──
             with Vertical(id="right-pane"):
                 with Container(id="scene-frame"):
                     yield Static("", id="scene-image")
@@ -382,8 +557,14 @@ class GameScreen(Screen):
         )
         self.app.notify(f"Partie sauvegardée (slot {save_id}).", title="Sauvegarde")
 
+    def _on_menu_closed(self, action: str | None) -> None:
+        if action == "save":
+            self.save_progress()
+        elif action == "main_menu":
+            self.app.switch_screen(MainMenuScreen())
+
     def action_open_menu(self) -> None:
-        self.app.push_screen(InGameMenu())
+        self.app.push_screen(InGameMenu(), self._on_menu_closed)
 
     def _on_inventory_item_selected(self, item_name: str | None) -> None:
         inp = self.query_one("#terminal-input", Input)
@@ -396,6 +577,8 @@ class GameScreen(Screen):
         btn_id = event.button.id
         if btn_id == "btn_quick_inv":
             self.app.push_screen(InventoryModal(self.player), self._on_inventory_item_selected)
+        elif btn_id == "btn_quick_rel":
+            self.app.push_screen(RelationsModal(self.player))
         elif btn_id == "btn_quick_char":
             self.app.push_screen(CharacterModal(self.player))
         elif btn_id == "btn_quick_save":
@@ -414,7 +597,7 @@ class GameScreen(Screen):
         base_content = self.story_content
         current_response = ""
 
-        story.update(f"{base_content}\n\n[#bb9af7]◄[/#bb9af7]")
+        story.update(f"{base_content}\n\n[#bb9af7]✦[/#bb9af7]")
         scroll.scroll_end(animate=False)
 
         try:
@@ -428,10 +611,12 @@ class GameScreen(Screen):
                     self._refresh_scene_image()
                     for ev in events:
                         color = "#e06c75" if ("MORT" in ev or ev.startswith("-")) else "#d4af37"
+                        if ev.startswith("Relation") or ev.startswith("Rencontre"):
+                            color = "#bb9af7"
                         log.write(f"[bold {color}]⚡ {ev}[/bold {color}]")
                 elif event_type == "token":
                     current_response += payload
-                    story.update(f"{base_content}\n\n{current_response}[#bb9af7]◄[/#bb9af7]")
+                    story.update(f"{base_content}\n\n{current_response}[#bb9af7]✦[/#bb9af7]")
                     scroll.scroll_end(animate=False)
 
             self.story_content = f"{base_content}\n\n{current_response}".strip()
@@ -439,7 +624,7 @@ class GameScreen(Screen):
             if self.player.is_dead:
                 self.story_content += (
                     "\n\n[bold #e06c75]══ VOUS AVEZ SUCCOMBÉ À VOS BLESSURES ══[/bold #e06c75]\n"
-                    "[dim]Ouvrez le menu (Échap) pour quitter ou charger une partie.[/dim]"
+                    "[dim]Ouvrez le menu (Échap) pour retourner à l'écran titre.[/dim]"
                 )
 
             story.update(self.story_content)
@@ -466,6 +651,10 @@ class GameScreen(Screen):
 
         if low in ("inv", "inventaire", "sac"):
             self.app.push_screen(InventoryModal(self.player), self._on_inventory_item_selected)
+            return
+
+        if low in ("rel", "relations", "pnj"):
+            self.app.push_screen(RelationsModal(self.player))
             return
 
         if low in ("stats", "perso", "chronique"):
@@ -498,6 +687,7 @@ class NameInputScreen(Screen):
     """Saisie du nom du héros avant de lancer l'intro."""
 
     def compose(self) -> ComposeResult:
+        yield AmbientFogBar(id="ambient-fog")
         with Vertical(id="main-menu-container"):
             yield Static("Entrez le nom de votre héros :", classes="title-text")
             yield Input(placeholder="Ex: Arthur...", id="name-input")
@@ -518,33 +708,44 @@ class NameInputScreen(Screen):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# MENU PRINCIPAL
+# MENU PRINCIPAL (avec lueur pulsée + particules)
 # ─────────────────────────────────────────────────────────────────────────────
 
 
 class MainMenuScreen(Screen):
-    """Le menu principal avec navigation au clavier."""
+    """Le menu principal avec navigation au clavier et titre luminescent."""
 
     BINDINGS = [
         Binding("up", "focus_previous", "Haut"),
         Binding("down", "focus_next", "Bas"),
     ]
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._glow_idx = 0
+
     def compose(self) -> ComposeResult:
         cfg = llm_client.get_llm_config()
+        yield AmbientFogBar(id="ambient-fog")
         with Vertical(id="main-menu-container"):
-            yield Static(TITLE_ART, classes="title-text")
+            yield Static(TITLE_ART, id="animated-title", classes="title-text")
             yield Static(
                 f"[dim]Moteur IA : {cfg['effective_provider'].upper()} ({cfg['model']})[/dim]",
                 id="menu-ai-badge",
             )
             yield Button("Nouvelle Partie", id="btn_new", classes="menu-button")
-            yield Button("Charger une Partie", id="btn_load", classes="menu-button")
+            yield Button("Charger une Partie (Slots)", id="btn_load", classes="menu-button")
             yield Button("Configuration IA (API / Local)", id="btn_ai_cfg", classes="menu-button")
             yield Button("Quitter", id="btn_quit", classes="menu-button")
 
     def on_mount(self) -> None:
         self.query_one("#btn_new").focus()
+        self.set_interval(0.55, self._pulse_title)
+
+    def _pulse_title(self) -> None:
+        self._glow_idx = (self._glow_idx + 1) % len(GLOW_CYCLE)
+        color = GLOW_CYCLE[self._glow_idx]
+        self.query_one("#animated-title", Static).update(f"[bold {color}]{TITLE_ART}[/bold {color}]")
 
     def on_screen_resume(self) -> None:
         cfg = llm_client.get_llm_config()
@@ -556,15 +757,7 @@ class MainMenuScreen(Screen):
         if event.button.id == "btn_new":
             self.app.push_screen(NameInputScreen())
         elif event.button.id == "btn_load":
-            saves = memory.list_saves()
-            if saves:
-                latest = saves[0]
-                if latest.get("story_content"):
-                    self.app.switch_screen(GameScreen(save_data=latest))
-                else:
-                    self.app.switch_screen(IntroScreen(save_data=latest))
-            else:
-                self.app.notify("Aucune sauvegarde trouvée.", title="Erreur")
+            self.app.push_screen(SaveSlotsScreen())
         elif event.button.id == "btn_ai_cfg":
             self.app.push_screen(AISettingsScreen())
         elif event.button.id == "btn_quit":

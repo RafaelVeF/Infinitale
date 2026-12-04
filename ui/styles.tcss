@@ -1,7 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════
    INFINITALE — Dark Fantasy Core (Ancien / Moderne)
-   Nuit abyssale (#070812), Indigo (#0d1021), Améthyste (#6d4aff),
-   Bleu lunaire (#7aa2f7), Parchemin argenté (#d8dcf0), Or (#d4af37)
    ═══════════════════════════════════════════════════════════════ */
 
 Screen {
@@ -9,12 +7,20 @@ Screen {
     color: #d8dcf0;
 }
 
+#ambient-fog {
+    height: 1;
+    width: 100%;
+    background: #090b18;
+    color: #4c3599;
+    overflow: hidden;
+}
+
 /* ── Menu Principal ─────────────────────────────────────────── */
 #main-menu-container {
     align: center middle;
     width: 100%;
-    height: 100%;
-    padding: 2 4;
+    height: 1fr;
+    padding: 1 4;
 }
 
 .title-text {
@@ -52,11 +58,69 @@ Screen {
     text-style: bold;
 }
 
+/* ── Slots de Sauvegarde ────────────────────────────────────── */
+#slots-container {
+    align: center middle;
+    width: 100%;
+    height: 1fr;
+    padding: 1 6;
+}
+
+#slots-scroll {
+    width: 80%;
+    height: 1fr;
+    background: #0b0d1a;
+    border: double #4c3599;
+    padding: 1 2;
+    margin-bottom: 1;
+}
+
+.save-card {
+    height: auto;
+    background: #0d1021;
+    border: solid #3b4261;
+    padding: 0 1;
+    margin-bottom: 1;
+    align-vertical: middle;
+}
+
+.save-info {
+    width: 1fr;
+    padding: 1 1;
+}
+
+.slot-btn-load {
+    width: 14;
+    background: #141a33;
+    color: #7aa2f7;
+    border: solid #4c3599;
+    margin: 1 1 1 0;
+}
+
+.slot-btn-load:hover {
+    background: #221c4a;
+    border: solid #bb9af7;
+    color: #ffffff;
+}
+
+.slot-btn-del {
+    width: 12;
+    background: #1a0d14;
+    color: #e06c75;
+    border: solid #7a2e3a;
+    margin: 1 0;
+}
+
+.slot-btn-del:hover {
+    background: #3a1520;
+    border: solid #e06c75;
+}
+
 /* ── Configuration IA ───────────────────────────────────────── */
 #settings-container {
     align: center middle;
     width: 100%;
-    height: 100%;
+    height: 1fr;
     padding: 1 6;
 }
 
@@ -128,7 +192,7 @@ Screen {
 /* ── Écran de Jeu (2 colonnes) ──────────────────────────────── */
 #game-main {
     width: 100%;
-    height: 100%;
+    height: 1fr;
 }
 
 #left-pane {
@@ -160,12 +224,11 @@ Screen {
 #quick-actions {
     height: auto;
     margin-top: 1;
-    margin-bottom: 0;
 }
 
 .quick-btn {
     width: 1fr;
-    min-width: 10;
+    min-width: 9;
     height: 3;
     background: #0d1021;
     color: #c0caf5;
@@ -229,8 +292,8 @@ Screen {
     scrollbar-background: #070812;
 }
 
-/* ── Modales (Menu, Inventaire, Chronique) ──────────────────── */
-InGameMenu, InventoryModal, CharacterModal {
+/* ── Modales (Menu, Inventaire, Relations, Chronique) ───────── */
+InGameMenu, InventoryModal, RelationsModal, CharacterModal {
     align: center middle;
     background: rgba(7, 8, 18, 0.85);
 }
@@ -246,7 +309,7 @@ InGameMenu, InventoryModal, CharacterModal {
 
 #modal-panel {
     width: 68;
-    height: 75%;
+    height: 78%;
     border: double #6d4aff;
     background: #0d1021;
     padding: 1 2;
@@ -286,4 +349,11 @@ InGameMenu, InventoryModal, CharacterModal {
     background: #1a1d3a;
     border: solid #d4af37;
     color: #ffffff;
+}
+
+.rel-card {
+    background: #0d1021;
+    border: solid #3b4261;
+    padding: 1 2;
+    margin-bottom: 1;
 }

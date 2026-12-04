@@ -1,4 +1,4 @@
-"""Moteur de règles déterministe d'Infinitale (PV, Or, Lieu, Inventaire, Historique)."""
+"""Moteur de règles déterministe d'Infinitale (PV, Or, Lieu, Inventaire, Relations, Historique)."""
 
 from dataclasses import dataclass, field
 import json
@@ -6,6 +6,29 @@ import re
 from typing import Any
 
 GOLD_ITEM_RE = re.compile(r"^\d*\s*pi[èe]ces?\s+d['’]or$\vert{}^or$", re.IGNORECASE)
+
+
+def relation_status(score: int) -> tuple[str, str]:
+    """Retourne (libellé, couleur hex) pour un score de relation entre -100 et +100."""
+    if score <= -60:
+        return ("Haine jurée", "#e06c75")
+    if score <= -20:
+        return ("Hostile", "#f7768e")
+    if score < 20:
+        return ("Neutre", "#9aa5ce")
+    if score < 60:
+        return ("Amical", "#7aa2f7")
+    return ("Dévoué", "#58a67d")
+
+
+def relation_gauge(score: int, width: int = 12) -> str:
+    """Rend une jauge visuelle centrée pour une relation (-100 à +100)."""
+    clamped = max(-100, min(100, score))
+    ratio = (clamped + 100) / 200.0
+    filled = int(round(ratio * width))
+    empty = width - filled
+    _, color = relation_status(clamped)
+    return f"[{color}]{'━' * filled}[/{color}][#2a2f4a]{'─' * empty}[/#2a2f4a]"
 
 
 @dataclass
@@ -19,6 +42,7 @@ class PlayerState:
     turn: int = 1
     location: str = "Cave humide"
     inventory: list[str] = field(default_factory=lambda: ["Bougie", "Briquet de silex"])
+    relations: dict[str, dict[str, Any]] = field(default_factory=dict)
     history: list[str] = field(default_factory=lambda: ["Réveil dans une cave humide."])
     scene_tag: str = "cave"
     is_dead: bool = False
@@ -33,6 +57,7 @@ class PlayerState:
             "turn": self.turn,
             "location": self.location,
             "inventory": list(self.inventory),
+            "relations": {k: dict(v) for k, v in self.relations.items()},
             "history": list(self.history),
             "scene_tag": self.scene_tag,
             "is_dead": self.is_dead,
@@ -49,6 +74,15 @@ class PlayerState:
             if isinstance(raw_inv, list)
             else ["Bougie", "Briquet de silex"]
         )
+        raw_rel = data.get("relations")
+        relations: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_rel, dict):
+            for npc_name, info in raw_rel.items():
+                if isinstance(info, dict):
+                    relations[str(npc_name)] = {
+                        "score": max(-100, min(100, int(info.get("score", 0)))),
+                        "note": str(info.get("note", "")),
+                    }
         raw_hist = data.get("history")
         history = (
             [str(h) for h in raw_hist if str(h).strip()]
@@ -63,6 +97,7 @@ class PlayerState:
             turn=max(1, int(data.get("turn", 1))),
             location=str(data.get("location", "Cave humide")),
             inventory=inventory,
+            relations=relations,
             history=history,
             scene_tag=str(data.get("scene_tag", "cave")),
             is_dead=bool(data.get("is_dead", hp <= 0)),
@@ -83,16 +118,26 @@ class PlayerState:
             f"[dim]Tour {self.turn}[/dim]\n"
             f"PV  {self.hp_bar()} [b]{self.hp}/{self.max_hp}[/b]\n"
             f"Or  [bold #d4af37]{self.gold} po[/bold #d4af37]  │  "
-            f"Sac [bold #7aa2f7]{len(self.inventory)}[/bold #7aa2f7]\n"
+            f"Sac [bold #7aa2f7]{len(self.inventory)}[/bold #7aa2f7]  │  "
+            f"PNJ [bold #bb9af7]{len(self.relations)}[/bold #bb9af7]\n"
             f"[dim]Lieu :[/dim] [bold #bb9af7]{self.location}[/bold #bb9af7]"
         )
 
     def state_context_for_llm(self) -> str:
         """Résumé compact injecté dans le prompt utilisateur pour guider le MJ."""
         inv_text = ", ".join(self.inventory) if self.inventory else "aucun objet"
+        if self.relations:
+            rel_parts = []
+            for npc, info in list(self.relations.items())[:8]:
+                score = info.get("score", 0)
+                label, _ = relation_status(score)
+                rel_parts.append(f"{npc}({score:+d}:{label})")
+            rel_text = ", ".join(rel_parts)
+        else:
+            rel_text = "aucune"
         return (
             f"[ÉTAT ACTUEL : Tour={self.turn}, PV={self.hp}/{self.max_hp}, Or={self.gold}, "
-            f"Lieu={self.location}, Inventaire=[{inv_text}]]"
+            f"Lieu={self.location}, Inventaire=[{inv_text}], Relations=[{rel_text}]]"
         )
 
 
@@ -161,7 +206,7 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> list[str]
     if isinstance(scene_tag, str) and scene_tag.strip():
         state.scene_tag = scene_tag.strip().lower()[:30]
 
-    # 5. Ajout d'objets (filtre les doublons de pièces d'or déjà comptées dans gold)
+    # 5. Ajout d'objets
     add_items = effects.get("add_items")
     if isinstance(add_items, list):
         existing_lower = {i.lower() for i in state.inventory}
@@ -187,7 +232,33 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> list[str]
                     kept.append(inv_item)
             state.inventory = kept
 
-    # 7. Mort du personnage
+    # 7. Relations PNJ / Créatures
+    rel_deltas = effects.get("relations_delta")
+    if isinstance(rel_deltas, list):
+        for entry in rel_deltas:
+            if not isinstance(entry, dict):
+                continue
+            npc = str(entry.get("name", "")).strip()[:35]
+            if not npc:
+                continue
+            delta_r = int(entry.get("delta", 0)) if isinstance(entry.get("delta"), (int, float)) else 0
+            note = str(entry.get("note", "")).strip()[:80]
+            # Recherche insensible à la casse
+            existing_key = next((k for k in state.relations if k.lower() == npc.lower()), None)
+            key = existing_key or npc
+            current = state.relations.get(key, {"score": 0, "note": ""})
+            new_score = max(-100, min(100, int(current["score"]) + delta_r))
+            state.relations[key] = {
+                "score": new_score,
+                "note": note or current.get("note", ""),
+            }
+            label, _ = relation_status(new_score)
+            if delta_r != 0:
+                events.append(f"Relation {key} ({delta_r:+d} → {label})")
+            elif existing_key is None:
+                events.append(f"Rencontre : {key} ({label})")
+
+    # 8. Mort du personnage
     if state.hp <= 0 or bool(effects.get("game_over", False)):
         state.hp = 0
         state.is_dead = True

@@ -77,18 +77,29 @@ def update_save(
     return data
 
 
+def delete_save(save_id: str) -> bool:
+    """Supprime un slot de sauvegarde par son identifiant."""
+    save_path = os.path.join(SAVES_DIR, f"{save_id}.json")
+    if os.path.exists(save_path):
+        os.remove(save_path)
+        return True
+    return False
+
+
 def list_saves() -> list[dict]:
     ensure_saves_dir()
     saves = []
-    for filename in sorted(os.listdir(SAVES_DIR), reverse=True):
+    for filename in os.listdir(SAVES_DIR):
         if filename.endswith(".json"):
             filepath = os.path.join(SAVES_DIR, filename)
             try:
                 with open(filepath, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    saves.append(data)
+                    if isinstance(data, dict) and data.get("id"):
+                        saves.append(data)
             except Exception:
                 pass
+    saves.sort(key=lambda s: int(s.get("updated_at", 0)), reverse=True)
     return saves
 
 
