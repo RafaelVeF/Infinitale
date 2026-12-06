@@ -8,3 +8,4 @@ data/saves/*.json
 assets/img/generated/
 build/
 dist/
+play_infinitale.bat
