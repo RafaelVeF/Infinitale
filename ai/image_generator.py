@@ -80,17 +80,21 @@ def _generate_cloudflare_sync(full_prompt: str, account_id: str, api_token: str)
 
 
 def _generate_pollinations_sync(full_prompt: str, seed: int = 0) -> bytes:
-    """Appelle Pollinations avec le modèle FLUX."""
+    """Appelle Pollinations (endpoint authentifié gen.pollinations.ai ou fallback public)."""
     encoded = urllib.parse.quote(full_prompt, safe="")
-    params = "model=flux&width=512&height=288&nologo=true&enhance=false"
-    if seed:
-        params += f"&seed={seed}"
-    url = f"https://image.pollinations.ai/prompt/{encoded}?{params}"
-
-    headers = {"User-Agent": "Infinitale/2.0"}
     pol_key = os.getenv("POLLINATIONS_API_KEY", "").strip()
+
     if pol_key:
-        headers["Authorization"] = f"Bearer {pol_key}"
+        params = f"model=flux&width=512&height=288&nologo=true&seed={seed or 42}"
+        url = f"https://gen.pollinations.ai/image/{encoded}?{params}"
+        headers = {
+            "Authorization": f"Bearer {pol_key}",
+            "User-Agent": "Infinitale/2.0",
+        }
+    else:
+        params = f"width=512&height=288&nologo=true&seed={seed or 42}"
+        url = f"https://image.pollinations.ai/prompt/{encoded}?{params}"
+        headers = {"User-Agent": "Infinitale/2.0"}
 
     req = urllib.request.Request(url, headers=headers, method="GET")
     with urllib.request.urlopen(req, timeout=35) as resp:
@@ -119,7 +123,7 @@ def _generate_or_load_sync(
 
     clean_prompt = (prompt or "").strip()
     if not clean_prompt:
-        return get_scene_fallback_path(scene_tag), "fallback"
+        return get_scene_fallback_path(scene_tag), "fallback (prompt vide)"
 
     seed = int(time.time()) % 100000 if force_regenerate else 0
     cache_path = _cache_path_for(clean_prompt, location, scene_tag, ambiance, seed=seed)
@@ -129,10 +133,11 @@ def _generate_or_load_sync(
 
     now = time.time()
     if not force_regenerate and (now - _last_remote_call_ts) < MIN_GENERATION_COOLDOWN:
-        return get_scene_fallback_path(scene_tag), "fallback"
+        return get_scene_fallback_path(scene_tag), "cooldown"
 
     _last_remote_call_ts = now
     full_prompt = f"{clean_prompt}{STYLE_SUFFIX}"
+    last_err = "erreur inconnue"
 
     cf_account = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
     cf_token = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
@@ -140,16 +145,18 @@ def _generate_or_load_sync(
         try:
             img_bytes = _generate_cloudflare_sync(full_prompt, cf_account, cf_token)
             return _save_validated_png(img_bytes, cache_path), "cloudflare"
-        except Exception:
-            pass
+        except Exception as exc:
+            last_err = f"CF:{type(exc).__name__}"
 
     try:
         img_bytes = _generate_pollinations_sync(full_prompt, seed=seed)
-        return _save_validated_png(img_bytes, cache_path, crop_bottom_ratio=0.14), "pollinations"
-    except Exception:
-        pass
+        return _save_validated_png(img_bytes, cache_path, crop_bottom_ratio=0.10), "pollinations"
+    except urllib.error.HTTPError as exc:
+        last_err = f"HTTP {exc.code}"
+    except Exception as exc:
+        last_err = type(exc).__name__
 
-    return get_scene_fallback_path(scene_tag), "fallback"
+    return get_scene_fallback_path(scene_tag), f"fallback ({last_err})"
 
 
 async def fetch_scene_image(

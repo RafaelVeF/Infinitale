@@ -27,8 +27,10 @@ SYSTEM_PROMPT = (
     'relations_delta = [{"name":"Nom","rename_from":"Ancien nom si identité révélée sinon vide","delta":10,"note":"raison"}] ; '
     'scene_tag parmi ["cave","castle","door","figure","stars","forest","combat","chest","tavern"] ; '
     'ambiance parmi ["fire","fog","rain","storm","embers","dust","stars","none"] ; '
-    "image_prompt = courte description EN ANGLAIS (10-15 mots) du décor actuel SANS visage en gros plan, "
-    "UNIQUEMENT quand le lieu ou la scène change visuellement (sinon laisse \"\").\n"
+    "image_prompt = OBLIGATOIRE à chaque tour (12-18 mots EN ANGLAIS) : décris précisément le sujet ou décor "
+    "principal que le joueur regarde maintenant (ex: 'interior of dark gothic sanctuary with stone pillars, "
+    "flickering candles and hooded silhouettes', ou 'giant ancient stone statue of a forgotten deity "
+    "lit by torchlight inside a dark temple'). Jamais vide.\n"
     "2) Sur la deuxième ligne, écris exactement : ---\n"
     "3) À partir de la troisième ligne, écris la narration en français à la deuxième personne en 2 à 3 phrases courtes, "
     "sombres et immersives. Aucun emoji, pas de listes, pas de tirets. Ne demande jamais au joueur ce qu'il souhaite faire."

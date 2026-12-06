@@ -205,7 +205,6 @@ class PlayerState:
         return self._bar(self.mana, self.max_mana, width, "#6b93e0")
 
     def format_hud_card(self, art_status: str = "") -> str:
-        """Formate la fiche personnage affichée en haut à droite."""
         status_line = f"\n[dim]Scène :[/dim] [#7c8cb3]{art_status}[/#7c8cb3]" if art_status else ""
         return (
             f"[bold #dce6f9]{self.name}[/bold #dce6f9]  [dim]Tour {self.turn}[/dim]\n"
