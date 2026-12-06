@@ -9,6 +9,9 @@ from rich_pixels import Pixels
 
 from ui.image_renderer import array_to_pixels
 
+from PIL import Image
+from ui.image_renderer import pixelize_image
+
 VALID_AMBIANCES = ("fire", "fog", "rain", "storm", "embers", "dust", "stars", "none")
 
 DEFAULT_AMBIANCE_BY_TAG: dict[str, str] = {
@@ -243,3 +246,76 @@ def build_transition_frames(
         blended = np.where(mask[:, :, None], new_arr, old_arr)
         frames.append(array_to_pixels(blended))
     return frames
+
+def build_fade_frames(arr: np.ndarray, fade_in: bool = True, steps: int = 8) -> list[Pixels]:
+    """Génère un fondu progressif depuis le noir (fade_in=True) ou vers le noir."""
+    frames: list[Pixels] = []
+    base = arr.astype(np.float32)
+    for i in range(steps):
+        factor = (i + 1) / float(steps) if fade_in else (steps - i - 1) / float(steps)
+        frames.append(array_to_pixels(np.clip(base * factor, 0, 255).astype(np.uint8)))
+    return frames
+
+
+def precompute_cinematic_frames(
+    img_path: str,
+    width: int,
+    height: int,
+    ambiance: str = "dust",
+    camera: str = "static",
+    num_frames: int = 24,
+) -> tuple[np.ndarray, list[Pixels]]:
+    """
+    Précalcule une séquence cinématique avec travelling caméra (zoom_in / zoom_out / static)
+    et effet procédural (storm, fog, fire, stars, dust).
+    Retourne (première frame numpy, liste des Pixels animés).
+    """
+    with Image.open(img_path) as raw_img:
+        src = raw_img.convert("RGB")
+        sw, sh = src.size
+
+        if camera not in ("zoom_in", "zoom_out"):
+            base_arr = pixelize_image(src, width=width, height=height)
+            return base_arr, precompute_scene_frames(base_arr, ambiance=ambiance, num_frames=num_frames)
+
+        # Génère une séquence de recadrages progressifs (zoom 1.0 -> 1.18 ou inverse)
+        zoom_arrs: list[np.ndarray] = []
+        for idx in range(num_frames):
+            t = idx / max(1.0, float(num_frames - 1))
+            zoom = (1.0 + 0.18 * t) if camera == "zoom_in" else (1.18 - 0.18 * t)
+            cw = max(16, int(sw / zoom))
+            ch = max(16, int(sh / zoom))
+            left = (sw - cw) // 2
+            top = (sh - ch) // 2
+            cropped = src.crop((left, top, left + cw, top + ch))
+            zoom_arrs.append(pixelize_image(cropped, width=width, height=height))
+
+    # Applique l'ambiance légère sur chaque frame du travelling
+    frames: list[Pixels] = []
+    h, w, _ = zoom_arrs[0].shape
+    rng = np.random.default_rng(seed=42)
+    xx, yy = np.meshgrid(np.linspace(0.0, 1.0, w), np.linspace(0.0, 1.0, h))
+    drops = np.column_stack([
+        rng.integers(0, w, size=max(14, w // 4)),
+        rng.integers(0, h, size=max(14, w // 4)),
+        rng.integers(2, 4, size=max(14, w // 4)),
+        rng.choice([1, 2], size=max(14, w // 4)),
+    ])
+
+    for idx, arr in enumerate(zoom_arrs):
+        t = idx / float(num_frames)
+        if ambiance == "storm":
+            out = _apply_rain(arr, idx, num_frames, drops, with_lightning=True)
+        elif ambiance == "rain":
+            out = _apply_rain(arr, idx, num_frames, drops, with_lightning=False)
+        elif ambiance == "fog":
+            out = _apply_fog(arr, t, xx, yy)
+        elif ambiance == "fire":
+            r, b = arr[:, :, 0].astype(np.float32), arr[:, :, 2].astype(np.float32)
+            warm = (r > b + 24.0) & (r > 70.0)
+            out = _apply_fire(arr, t, warm)
+        else:
+            out = arr
+        frames.append(array_to_pixels(out))
+
+    return zoom_arrs[0], frames

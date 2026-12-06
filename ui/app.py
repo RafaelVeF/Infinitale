@@ -24,8 +24,10 @@ from core.engine import (
 from data.intro_frames import INTRO_FRAMES
 from ui.image_renderer import get_assets_path, load_image, load_pixel_array
 from ui.scene_animator import (
+    build_fade_frames,
     build_transition_frames,
     normalize_ambiance,
+    precompute_cinematic_frames,
     precompute_scene_frames,
 )
 
@@ -496,53 +498,138 @@ class AISettingsScreen(Screen):
 
 
 class IntroScreen(Screen):
-    """Joue la séquence d'introduction animée, puis lance GameScreen."""
+    """Introduction cinématique avec titre dégradé, fondus, effets météo et nommage intégré."""
 
-    BINDINGS = [Binding("enter", "skip_intro", "Passer")]
+    BINDINGS = [Binding("escape", "skip_intro", "Passer")]
 
     def __init__(self, save_data: dict | None = None) -> None:
         super().__init__()
         self.save_data = save_data
+        self.hero_name = (save_data or {}).get("name", "")
+        self._frames: list[Pixels] = []
+        self._frame_idx = 0
+        self._name_event = asyncio.Event()
+        self._waiting_name = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="intro-container"):
-            yield Static("", id="intro-text")
             yield Static("", id="intro-image")
-            yield Static("[dim][ Entrée pour passer ][/dim]", id="intro-hint")
+            yield Static("", id="intro-text")
+            yield Input(
+                placeholder="> Écris ton nom...",
+                id="intro-name-input",
+            )
+            yield Static("[dim][ Échap pour passer ][/dim]", id="intro-hint")
 
     def on_mount(self) -> None:
+        self.query_one("#intro-name-input", Input).display = False
+        self.set_interval(0.10, self._tick_intro)
         self.play_intro()
 
-    def action_skip_intro(self) -> None:
+    def _tick_intro(self) -> None:
+        if self._frames:
+            img_widget = self.query_one("#intro-image", Static)
+            img_widget.update(self._frames[self._frame_idx % len(self._frames)])
+            self._frame_idx = (self._frame_idx + 1) % len(self._frames)
+
+    def _finish_to_game(self) -> None:
+        if not self.save_data:
+            name = self.hero_name.strip() or "Errant"
+            _, self.save_data = memory.create_new_save(name)
         self.app.switch_screen(GameScreen(save_data=self.save_data))
+
+    def action_skip_intro(self) -> None:
+        if self._waiting_name:
+            return
+        self._finish_to_game()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "intro-name-input" and self._waiting_name:
+            entered = event.value.strip()
+            if not entered:
+                return
+            self.hero_name = entered
+            _, self.save_data = memory.create_new_save(self.hero_name)
+            self._waiting_name = False
+            event.input.display = False
+            self._name_event.set()
 
     @work(exclusive=True)
     async def play_intro(self) -> None:
         text_widget = self.query_one("#intro-text", Static)
         image_widget = self.query_one("#intro-image", Static)
-        img_width = max(40, self.app.console.width - 12)
+        name_input = self.query_one("#intro-name-input", Input)
 
-        for frame in INTRO_FRAMES:
-            full_text = frame["text"]
-            image_file = frame.get("image")
+        px_w = max(56, min(110, int(self.app.console.width * 0.72)))
+        px_h = max(20, min(38, int(self.app.console.height * 0.85)))
+        last_image_file = None
+        last_arr = None
 
-            if image_file:
-                pixels = load_image(get_assets_path(image_file), width=img_width)
-                image_widget.update(pixels)
-            else:
+        for step in INTRO_FRAMES:
+            # 1. Révélation du titre en dégradé
+            if step.get("type") == "title":
+                self._frames = []
+                text_widget.update("")
+                gradient = ["#080b14", "#1b2440", "#465d96", "#88a8e8", "#dce6f9", "#88a8e8", "#1b2440", "#000000"]
+                for col in gradient:
+                    image_widget.update(f"\n\n[bold {col}]{TITLE_ART}[/bold {col}]")
+                    await asyncio.sleep(0.32 if col != "#dce6f9" else 1.2)
                 image_widget.update("")
+                continue
 
+            # 2. Chargement / animation de l'image + fondu d'entrée
+            image_file = step.get("image")
+            ambiance = step.get("ambiance", "dust")
+            camera = step.get("camera", "static")
+
+            if image_file and (image_file != last_image_file or camera != "static"):
+                path = get_assets_path(image_file)
+                first_arr, anim_frames = await asyncio.to_thread(
+                    precompute_cinematic_frames, path, px_w, px_h, ambiance, camera, 24
+                )
+                last_image_file = image_file
+                last_arr = first_arr
+
+                if step.get("fade_in"):
+                    self._frames = []
+                    for f in await asyncio.to_thread(build_fade_frames, first_arr, True, 7):
+                        image_widget.update(f)
+                        await asyncio.sleep(0.08)
+
+                self._frames = anim_frames
+                self._frame_idx = 0
+
+            # 3. Effet machine à écrire sur le texte
+            raw_text = step.get("text", "").format(name=self.hero_name or "Errant")
             displayed = ""
-            for char in full_text:
+            for char in raw_text:
                 displayed += char
                 text_widget.update(displayed)
                 await asyncio.sleep(TEXT_SPEED)
 
-            remaining = FRAME_DURATION - (len(full_text) * TEXT_SPEED)
-            if remaining > 0:
-                await asyncio.sleep(remaining)
+            # 4. Pause interactive pour demander le nom du héros
+            if step.get("ask_name") and not self.hero_name:
+                self._waiting_name = True
+                self._name_event.clear()
+                name_input.display = True
+                name_input.value = ""
+                name_input.focus()
+                await self._name_event.wait()
+            else:
+                remaining = float(step.get("duration", 3.0)) - (len(raw_text) * TEXT_SPEED)
+                if remaining > 0:
+                    await asyncio.sleep(remaining)
 
-        self.app.switch_screen(GameScreen(save_data=self.save_data))
+            # 5. Fondu au noir en fin de plan si demandé
+            if step.get("fade_out") and last_arr is not None:
+                self._frames = []
+                text_widget.update("")
+                for f in await asyncio.to_thread(build_fade_frames, last_arr, False, 7):
+                    image_widget.update(f)
+                    await asyncio.sleep(0.08)
+                image_widget.update("")
+
+        self._finish_to_game()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -962,7 +1049,7 @@ class MainMenuScreen(Screen):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn_new":
-            self.app.push_screen(NameInputScreen())
+            self.app.switch_screen(IntroScreen())
         elif event.button.id == "btn_load":
             self.app.push_screen(SaveSlotsScreen())
         elif event.button.id == "btn_ai_cfg":

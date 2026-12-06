@@ -169,6 +169,7 @@ Screen {
     padding: 2 6;
     layout: vertical;
     background: #000000;
+    align: center middle;
 }
 
 #intro-text {
@@ -399,4 +400,27 @@ InGameMenu, InventoryModal, MagicModal, MapModal, RelationsModal, CharacterModal
     border: solid #1a2138;
     padding: 1 2;
     margin-bottom: 1;
+}
+
+#intro-image {
+    height: 1fr;
+    content-align: center middle;
+    overflow: hidden;
+}
+
+#intro-text {
+    height: auto;
+    min-height: 3;
+    color: #dce6f9;
+    text-style: bold;
+    text-align: center;
+    margin: 1 0;
+}
+
+#intro-name-input {
+    width: 44;
+    border: tall #6b93e0;
+    background: #060d1f;
+    color: #ffffff;
+    margin: 1 0;
 }

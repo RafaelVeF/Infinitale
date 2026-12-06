@@ -1,89 +1,66 @@
-# =============================================================================
-# INFINITALE - Séquence d'introduction
-# Chaque frame possède :
-#   text  : le texte narratif qui s'affiche progressivement (remplissez à votre guise)
-#   image : nom du fichier image dans assets/img/ (ou None pour pas d'image)
-# =============================================================================
+"""Séquence d'introduction cinématique d'Infinitale."""
 
 INTRO_FRAMES = [
     {
-        "text": "Il y a très longtemps, dans un monde oublié des dieux...",
-        "image": "intro_stars.png"
+        "type": "title",
+        "duration": 3.2,
     },
     {
-        "text": "...les royaumes prospéraient dans une paix fragile.",
-        "image": "intro_castle.png"
+        "text": "Les anciens royaumes ont sombré sous la cendre.",
+        "image": "intro_stars.png",
+        "ambiance": "stars",
+        "camera": "zoom_in",
+        "fade_in": True,
+        "duration": 3.8,
     },
     {
-        "text": "Mais l'obscurité, patiente, tissait sa toile dans les profondeurs.",
-        "image": "intro_castle.png"
+        "text": "De leurs murailles, il ne reste que des ombres et des serments oubliés.",
+        "image": "intro_castle.png",
+        "ambiance": "storm",
+        "camera": "zoom_out",
+        "fade_in": True,
+        "duration": 4.2,
     },
     {
-        "text": "Les anciens avertissements furent ignorés. Les artefacts, dispersés.",
-        "image": "intro_stars.png"
+        "text": "Ici, aucun chemin n'est tracé d'avance. Chaque choix laisse une cicatrice.",
+        "image": "intro_castle.png",
+        "ambiance": "storm",
+        "camera": "static",
+        "duration": 3.8,
     },
     {
-        "text": "Et puis... le silence. Une nuit sans fin s'abattit sur les terres.",
-        "image": "intro_stars.png"
+        "text": "Ton aventure n'appartient qu'à toi...",
+        "image": "intro_figure.png",
+        "ambiance": "fog",
+        "camera": "zoom_in",
+        "fade_in": True,
+        "fade_out": True,
+        "duration": 3.8,
     },
     {
-        "text": "Vous... vous ne savez pas qui vous êtes. Ni comment vous êtes arrivé ici.",
-        "image": "intro_figure.png"
+        "text": "Mais d'ailleurs... dans ce noir, te rappelles-tu seulement de ton nom ?",
+        "image": "intro_door.png",
+        "ambiance": "dust",
+        "camera": "zoom_in",
+        "fade_in": True,
+        "ask_name": True,
+        "duration": 1.0,
     },
     {
-        "text": "L'air est chargé d'humidité. Une cave. Des murs de pierre suintants.",
-        "image": "intro_cave.png"
+        "text": "{name}... Oui, je vois. Ça me revient maintenant.",
+        "image": "intro_door.png",
+        "ambiance": "dust",
+        "camera": "static",
+        "fade_out": True,
+        "duration": 3.2,
     },
     {
-        "text": "Vos doigts cherchent à tâtons dans l'obscurité totale.",
-        "image": "intro_cave.png"
-    },
-    {
-        "text": "Quelque chose de dur et de cylindrique roule sous votre main...",
-        "image": "intro_cave.png"
-    },
-    {
-        "text": "Une bougie. Et à côté... un briquet de silex.",
-        "image": "intro_cave.png"
-    },
-    {
-        "text": "Clic. Clic. Une étincelle. Puis... la flamme prend.",
-        "image": "intro_cave.png"
-    },
-    {
-        "text": "La pièce se révèle dans le halo vacillant de la bougie.",
-        "image": "intro_cave.png"
-    },
-    {
-        "text": "Des barreaux rouillés. Une porte entrouverte. Une fuite possible.",
-        "image": "intro_door.png"
-    },
-    {
-        "text": "Mais des bruits de pas résonnent quelque part au-dessus de vous.",
-        "image": "intro_door.png"
-    },
-    {
-        "text": "Fuir ? Chercher ? Attendre ? Votre destin vous appartient.",
-        "image": "intro_figure.png"
-    },
-    {
-        "text": "Ce monde n'a pas de cartes. Aucun chemin balisé.",
-        "image": "intro_stars.png"
-    },
-    {
-        "text": "Tout dépendra de vos décisions. De vos mots. De vos actions.",
-        "image": "intro_figure.png"
-    },
-    {
-        "text": "L'IA narrera chaque conséquence. Le monde répondra à chaque geste.",
-        "image": "intro_castle.png"
-    },
-    {
-        "text": "Il n'y a pas de fin prédéfinie. Infinitale s'étend... à l'infini.",
-        "image": "intro_stars.png"
-    },
-    {
-        "text": "Votre aventure commence maintenant. Bonne chance, aventurier.",
-        "image": "intro_figure.png"
+        "text": "Une odeur de pierre humide. Une bougie qui vacille. Ouvre les yeux, {name}.",
+        "image": "intro_cave.png",
+        "ambiance": "fire",
+        "camera": "zoom_out",
+        "fade_in": True,
+        "fade_out": True,
+        "duration": 4.0,
     },
 ]
