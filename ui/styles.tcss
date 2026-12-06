@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════
-   INFINITALE — Dark Fantasy Abyssal (Noir pur + Blanc/Bleuté)
+   INFINITALE V2 — Dark Fantasy Abyssal (Layout 3 colonnes)
    ═══════════════════════════════════════════════════════════════ */
 
 Screen {
@@ -191,23 +191,73 @@ Screen {
     height: 1;
 }
 
-/* ── Écran de Jeu (2 colonnes noir abyssal) ─────────────────── */
+/* ── Écran de Jeu V2 (3 colonnes) ───────────────────────────── */
 #game-main {
     width: 100%;
     height: 1fr;
     background: #000000;
 }
 
-#left-pane {
-    width: 65%;
+/* Colonne 1 : Menu latéral gauche */
+#left-menu {
+    width: 18%;
+    min-width: 18;
+    max-width: 24;
     height: 100%;
-    padding: 1 1 1 1;
+    background: #030408;
+    border-right: solid #1a2138;
+    padding: 1 1;
 }
 
-#right-pane {
-    width: 35%;
+#side-brand {
+    text-align: center;
+    margin-bottom: 1;
+    padding-bottom: 1;
+    border-bottom: solid #1a2138;
+}
+
+.side-btn {
+    width: 100%;
+    height: 3;
+    background: #05070f;
+    color: #c8d6f0;
+    border: solid #1a2138;
+    margin-bottom: 1;
+    content-align: center middle;
+}
+
+.side-btn:hover {
+    background: #0b1020;
+    border: solid #5a7bc2;
+    color: #ffffff;
+}
+
+.side-btn:focus {
+    background: #0f162c;
+    border: solid #a5c4ff;
+}
+
+/* Colonne 2 : Viewport animé + Narration + Saisie */
+#center-pane {
+    width: 57%;
     height: 100%;
-    padding: 1 1 1 0;
+    padding: 1 1;
+}
+
+#scene-frame {
+    height: 54%;
+    min-height: 12;
+    background: #000000;
+    border: double #243052;
+    content-align: center middle;
+    overflow: hidden;
+    margin-bottom: 1;
+}
+
+#scene-image {
+    width: 100%;
+    height: 100%;
+    content-align: center middle;
 }
 
 #story-scroll {
@@ -227,31 +277,6 @@ Screen {
 #story-view {
     width: 100%;
     color: #dce6f9;
-}
-
-#quick-actions {
-    height: auto;
-    margin-top: 1;
-}
-
-.quick-btn {
-    width: 1fr;
-    min-width: 9;
-    height: 3;
-    background: #04050a;
-    color: #c8d6f0;
-    border: solid #1a2138;
-    margin: 0 1 0 0;
-}
-
-.quick-btn:hover {
-    background: #0b1020;
-    border: solid #5a7bc2;
-}
-
-.quick-btn:focus {
-    background: #0f162c;
-    border: solid #a5c4ff;
 }
 
 #dialogue-banner {
@@ -284,28 +309,20 @@ Screen {
     background: #060d1f;
 }
 
-/* ── Panneau droit : Illustration + Fiche + Journal ─────────── */
-#scene-frame {
-    height: auto;
-    max-height: 18;
-    background: #000000;
-    border: double #1f2740;
-    padding: 0 1;
-    content-align: center middle;
-    overflow: hidden;
-}
-
-#scene-image {
-    width: 100%;
-    content-align: center middle;
+/* Colonne 3 : Fiche Perso + Journal */
+#right-pane {
+    width: 25%;
+    min-width: 24;
+    height: 100%;
+    padding: 1 1 1 0;
 }
 
 #hud-card {
     height: auto;
     background: #04050a;
     border: solid #243052;
-    padding: 0 1;
-    margin-top: 1;
+    padding: 1 1;
+    margin-bottom: 1;
 }
 
 #terminal-history {
@@ -313,14 +330,13 @@ Screen {
     background: #030408;
     border: solid #141929;
     color: #7c8cb3;
-    margin-top: 1;
     padding: 0 1;
     scrollbar-color: #2c3a63;
     scrollbar-background: #000000;
 }
 
-/* ── Modales (Menu, Inventaire, Relations, Chronique) ───────── */
-InGameMenu, InventoryModal, RelationsModal, CharacterModal {
+/* ── Modales (Menu, Inventaire, Magie, Carte, Relations, Chronique) ── */
+InGameMenu, InventoryModal, MagicModal, MapModal, RelationsModal, CharacterModal {
     align: center middle;
     background: rgba(0, 0, 0, 0.88);
 }

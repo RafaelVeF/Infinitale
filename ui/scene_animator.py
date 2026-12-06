@@ -1,0 +1,245 @@
+"""
+ui/scene_animator.py
+Moteur d'animations procédurales en boucle parfaite (numpy) pour les scènes pixel art.
+Effets supportés : fire, fog, rain, storm, embers, dust, stars, none.
+"""
+
+import numpy as np
+from rich_pixels import Pixels
+
+from ui.image_renderer import array_to_pixels
+
+VALID_AMBIANCES = ("fire", "fog", "rain", "storm", "embers", "dust", "stars", "none")
+
+DEFAULT_AMBIANCE_BY_TAG: dict[str, str] = {
+    "cave": "fire",
+    "chest": "dust",
+    "door": "dust",
+    "castle": "fog",
+    "forest": "fog",
+    "stars": "stars",
+    "tavern": "fire",
+    "combat": "embers",
+    "figure": "fog",
+}
+
+
+def normalize_ambiance(raw: str | None, scene_tag: str = "cave") -> str:
+    """Valide une ambiance par liste blanche, sinon choisit celle par défaut du scene_tag."""
+    if isinstance(raw, str):
+        val = raw.strip().lower()
+        if val in VALID_AMBIANCES:
+            return val
+    return DEFAULT_AMBIANCE_BY_TAG.get(scene_tag.lower().strip(), "dust")
+
+
+def _apply_fire(base: np.ndarray, t: float, warm_mask: np.ndarray) -> np.ndarray:
+    """Vacillement de flamme / bougie + léger halo chaud sur les zones lumineuses."""
+    frame = base.astype(np.float32)
+    flicker = (
+        0.09 * np.sin(2.0 * np.pi * t)
+        + 0.06 * np.sin(4.0 * np.pi * t + 1.3)
+        + 0.04 * np.cos(6.0 * np.pi * t + 0.4)
+    )
+    if np.any(warm_mask):
+        frame[warm_mask, 0] = np.clip(frame[warm_mask, 0] * (1.0 + flicker * 1.4), 0, 255)
+        frame[warm_mask, 1] = np.clip(frame[warm_mask, 1] * (1.0 + flicker * 1.1), 0, 255)
+        frame[warm_mask, 2] = np.clip(frame[warm_mask, 2] * (1.0 + flicker * 0.5), 0, 255)
+    # Respiration subtile sur l'ensemble de la scène
+    frame *= 1.0 + flicker * 0.25
+    return np.clip(frame, 0, 255).astype(np.uint8)
+
+
+def _apply_fog(base: np.ndarray, t: float, xx: np.ndarray, yy: np.ndarray) -> np.ndarray:
+    """Deux nappes de brume nocturne périodiques dérivant à des vitesses différentes."""
+    frame = base.astype(np.float32)
+    # Harmoniques strictement périodiques sur t in [0, 1) -> boucle sans coupure
+    layer1 = 0.5 + 0.5 * np.sin(2.0 * np.pi * (xx * 2.0 + t) + np.cos(2.0 * np.pi * yy * 1.5))
+    layer2 = 0.5 + 0.5 * np.cos(2.0 * np.pi * (xx * 3.0 - 2.0 * t) + np.sin(2.0 * np.pi * yy * 2.0))
+    # La brume est plus dense dans la moitié inférieure
+    vertical_weight = np.clip((yy - 0.25) / 0.75, 0.0, 1.0)
+    fog_alpha = (0.55 * layer1 + 0.45 * layer2) * vertical_weight * 0.28
+
+    fog_color = np.array([74.0, 96.0, 148.0], dtype=np.float32)
+    frame = frame * (1.0 - fog_alpha[:, :, None]) + fog_color * fog_alpha[:, :, None]
+    return np.clip(frame, 0, 255).astype(np.uint8)
+
+
+def _apply_rain(
+    base: np.ndarray,
+    frame_idx: int,
+    num_frames: int,
+    drops: np.ndarray,
+    with_lightning: bool = False,
+) -> np.ndarray:
+    """Pluie inclinée en boucle + éclaboussures au sol (+ éclair occasionnel si storm)."""
+    h, w, _ = base.shape
+    frame = base.astype(np.float32)
+
+    # Éclair bref sur 2 frames en mode orage
+    if with_lightning and frame_idx in (num_frames // 2, num_frames // 2 + 1):
+        boost = 1.45 if frame_idx == num_frames // 2 else 1.22
+        frame = np.clip(frame * boost + 24.0, 0, 255)
+
+    step_y = h / float(num_frames)
+    for x0, y0, length, speed in drops:
+        cy = int((y0 + frame_idx * step_y * speed) % h)
+        cx = int((x0 - frame_idx * speed * 0.5) % w)
+        for seg in range(int(length)):
+            py = (cy - seg) % h
+            px = (cx + seg // 2) % w
+            alpha = 0.55 if seg == 0 else 0.30
+            frame[py, px] = frame[py, px] * (1.0 - alpha) + np.array([150.0, 182.0, 232.0]) * alpha
+        # Petite éclaboussure tout en bas
+        if cy >= h - 2:
+            frame[h - 1, cx] = np.clip(frame[h - 1, cx] + 60.0, 0, 255)
+
+    return np.clip(frame, 0, 255).astype(np.uint8)
+
+
+def _apply_particles(
+    base: np.ndarray,
+    t: float,
+    particles: np.ndarray,
+    color: tuple[float, float, float],
+    rise: bool = True,
+) -> np.ndarray:
+    """Particules dérivantes en boucle sinusoïdale (braises montantes ou poussière/lucioles)."""
+    h, w, _ = base.shape
+    frame = base.astype(np.float32)
+    col = np.array(color, dtype=np.float32)
+
+    for x0, y0, amp, phase, speed in particles:
+        direction = -1.0 if rise else 1.0
+        py = int((y0 + direction * t * h * speed) % h)
+        px = int((x0 + amp * np.sin(2.0 * np.pi * t + phase)) % w)
+        glow = 0.55 + 0.45 * np.sin(2.0 * np.pi * t * 2.0 + phase)
+        frame[py, px] = frame[py, px] * (1.0 - glow) + col * glow
+
+    return np.clip(frame, 0, 255).astype(np.uint8)
+
+
+def _apply_stars(base: np.ndarray, t: float, stars: np.ndarray) -> np.ndarray:
+    """Scintillement discret de pixels dans la moitié supérieure de l'image."""
+    frame = base.astype(np.float32)
+    for px, py, phase in stars:
+        twinkle = 0.5 + 0.5 * np.sin(2.0 * np.pi * t + phase)
+        if twinkle > 0.65:
+            intensity = (twinkle - 0.65) / 0.35
+            star_col = np.array([210.0, 228.0, 255.0], dtype=np.float32)
+            frame[int(py), int(px)] = (
+                frame[int(py), int(px)] * (1.0 - intensity * 0.8) + star_col * (intensity * 0.8)
+            )
+    return np.clip(frame, 0, 255).astype(np.uint8)
+
+
+def precompute_scene_frames(
+    base_arr: np.ndarray,
+    ambiance: str = "dust",
+    num_frames: int = 24,
+) -> list[Pixels]:
+    """
+    Précalcule une boucle complète de `num_frames` objets Pixels pour un affichage
+    zéro-latence dans Textual.
+    """
+    if ambiance == "none" or num_frames <= 1:
+        return [array_to_pixels(base_arr)]
+
+    h, w, _ = base_arr.shape
+    rng = np.random.default_rng(seed=(h * 131 + w * 17 + len(ambiance)))
+
+    # Pré-calculs selon l'effet
+    r = base_arr[:, :, 0].astype(np.float32)
+    b = base_arr[:, :, 2].astype(np.float32)
+    lum = (0.299 * r + 0.587 * base_arr[:, :, 1] + 0.114 * b) / 255.0
+
+    # Pour fire : on cible les zones chaudes, ou à défaut les pixels les plus lumineux
+    warm_mask = (r > b + 24.0) & (lum > 0.20)
+    if not np.any(warm_mask):
+        threshold = float(np.percentile(lum, 88))
+        warm_mask = lum >= max(0.35, threshold)
+
+    xx, yy = np.meshgrid(np.linspace(0.0, 1.0, w), np.linspace(0.0, 1.0, h))
+
+    drops = np.column_stack([
+        rng.integers(0, w, size=max(14, w // 4)),
+        rng.integers(0, h, size=max(14, w // 4)),
+        rng.integers(2, 4, size=max(14, w // 4)),
+        rng.choice([1, 2], size=max(14, w // 4)),
+    ])
+
+    n_part = max(10, w // 7)
+    particles = np.column_stack([
+        rng.uniform(0, w, size=n_part),
+        rng.uniform(0, h, size=n_part),
+        rng.uniform(1.5, 4.5, size=n_part),
+        rng.uniform(0, 2.0 * np.pi, size=n_part),
+        rng.choice([1.0, 2.0], size=n_part),
+    ])
+
+    # Étoiles placées uniquement sur les pixels sombres de la moitié supérieure
+    dark_sky = np.argwhere(lum[: max(2, h // 2), :] < 0.25)
+    if len(dark_sky) > 0:
+        count = min(18, len(dark_sky))
+        chosen = dark_sky[rng.choice(len(dark_sky), size=count, replace=False)]
+        stars = np.column_stack([
+            chosen[:, 1],
+            chosen[:, 0],
+            rng.uniform(0, 2.0 * np.pi, size=count),
+        ])
+    else:
+        stars = np.empty((0, 3))
+
+    frames: list[Pixels] = []
+    for idx in range(num_frames):
+        t = idx / float(num_frames)
+        if ambiance == "fire":
+            arr = _apply_fire(base_arr, t, warm_mask)
+        elif ambiance == "fog":
+            arr = _apply_fog(base_arr, t, xx, yy)
+        elif ambiance == "rain":
+            arr = _apply_rain(base_arr, idx, num_frames, drops, with_lightning=False)
+        elif ambiance == "storm":
+            arr = _apply_rain(base_arr, idx, num_frames, drops, with_lightning=True)
+        elif ambiance == "embers":
+            arr = _apply_particles(base_arr, t, particles, color=(248.0, 152.0, 48.0), rise=True)
+        elif ambiance == "dust":
+            arr = _apply_particles(base_arr, t, particles, color=(150.0, 180.0, 232.0), rise=False)
+        elif ambiance == "stars":
+            arr = _apply_stars(base_arr, t, stars)
+        else:
+            arr = base_arr
+        frames.append(array_to_pixels(arr))
+
+    return frames
+
+
+def build_transition_frames(
+    old_arr: np.ndarray,
+    new_arr: np.ndarray,
+    steps: int = 6,
+) -> list[Pixels]:
+    """Génère une transition courte en fondu tramé Bayer entre deux scènes."""
+    if old_arr.shape != new_arr.shape:
+        return [array_to_pixels(new_arr)]
+
+    h, w, _ = new_arr.shape
+    bayer = (
+        np.tile(
+            np.array([
+                [0, 8, 2, 10],
+                [12, 4, 14, 6],
+                [3, 11, 1, 9],
+                [15, 7, 13, 5],
+            ], dtype=np.float32) / 16.0,
+            ((h + 3) // 4, (w + 3) // 4),
+        )[:h, :w]
+    )
+
+    frames: list[Pixels] = []
+    for step in range(1, steps + 1):
+        threshold = step / float(steps + 1)
+        mask = bayer < threshold
+        blended = np.where(mask[:, :, None], new_arr, old_arr)
+        frames.append(array_to_pixels(blended))
+    return frames

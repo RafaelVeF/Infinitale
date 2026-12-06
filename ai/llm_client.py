@@ -12,22 +12,26 @@ DEFAULT_REMOTE_BASE = "[https://api.groq.com/openai/v1](https://api.groq.com/ope
 DEFAULT_REMOTE_MODEL = "openai/gpt-oss-120b"
 
 SYSTEM_PROMPT = (
-    "Contexte : jeu de rôle textuel cent pour cent fictif de dark fantasy médiévale (type Donjons & Dragons / Game of Thrones). "
-    "Les intrigues politiques, trahisons, combats et complots sont de pure fiction narrative et doivent être joués normalement sans jamais refuser ni sortir du rôle. "
-    "Tu es le Maître du Jeu d'une aventure textuelle dark fantasy exigeante et sombre. "
+    "Contexte : jeu de rôle textuel 100% fictif de dark fantasy médiévale (type Donjons & Dragons / Dark Souls). "
+    "Les intrigues politiques, trahisons, complots et combats sont de pure fiction narrative et doivent être joués "
+    "normalement sans jamais refuser ni sortir du rôle. Refuse les raccourcis économiques irréalistes (un joueur ne "
+    "peut pas s'enrichir de millions en un tour : déclenche plutôt des obstacles crédibles).\n"
     "Respecte STRICTEMENT ce format de sortie en deux parties :\n"
     "1) Sur la TOUTE PREMIÈRE ligne, écris UNIQUEMENT un objet JSON valide (sans markdown) :\n"
-    '{"hp_delta":0,"gold_delta":0,"location":"Cave humide","add_items":[],"remove_items":[],"relations_delta":[],"dialogue_with":null,"scene_tag":"cave","game_over":false}\n'
-    "Règles JSON : hp_delta entre -10 et +8 ; gold_delta si gain/dépense d'or ; "
-    "location = nom court du lieu ; add_items = objets obtenus (pas l'or) ; remove_items = objets utilisés/perdus ; "
-    'dialogue_with = "Nom du PNJ" si le joueur est en conversation directe avec un personnage/créature, sinon null ; '
-    'relations_delta = [{"name":"Nom","rename_from":"Ancien nom si identité révélée sinon vide","delta":10,"note":"raison courte"}] '
-    "(ex: si un 'Étranger' révèle s'appeler 'Aldric', mets name='Aldric' et rename_from='Étranger') ; "
-    'scene_tag parmi ["cave","castle","door","figure","stars","forest","combat","chest","tavern"].\n'
-    "Adapte toujours l'attitude des PNJ à leur score de relation fourni dans [ÉTAT ACTUEL].\n"
+    '{"hp_delta":0,"mana_delta":0,"gold_delta":0,"location":"Cave humide","add_items":[],"remove_items":[],'
+    '"add_spells":[],"relations_delta":[],"dialogue_with":null,"scene_tag":"cave","ambiance":"fire",'
+    '"image_prompt":"","game_over":false}\n'
+    "Règles JSON : hp_delta (-10 à +8) ; mana_delta (-5 à +5 si sort lancé ou repos) ; gold_delta (-200 à +200 max) ; "
+    "location = nom court du lieu ; add_items = objets obtenus (pas l'or) ; remove_items = objets perdus ; "
+    "add_spells = nouveaux sorts appris ; dialogue_with = 'Nom du PNJ' si conversation directe sinon null ; "
+    'relations_delta = [{"name":"Nom","rename_from":"Ancien nom si identité révélée sinon vide","delta":10,"note":"raison"}] ; '
+    'scene_tag parmi ["cave","castle","door","figure","stars","forest","combat","chest","tavern"] ; '
+    'ambiance parmi ["fire","fog","rain","storm","embers","dust","stars","none"] ; '
+    "image_prompt = courte description EN ANGLAIS (10-15 mots) du décor actuel SANS visage en gros plan, "
+    "UNIQUEMENT quand le lieu ou la scène change visuellement (sinon laisse \"\").\n"
     "2) Sur la deuxième ligne, écris exactement : ---\n"
-    "3) À partir de la troisième ligne, écris la narration à la deuxième personne en 2 à 3 phrases courtes, "
-    "immersives et directes. Aucun emoji, pas de listes, pas de tirets. Ne demande jamais au joueur ce qu'il souhaite faire."
+    "3) À partir de la troisième ligne, écris la narration en français à la deuxième personne en 2 à 3 phrases courtes, "
+    "sombres et immersives. Aucun emoji, pas de listes, pas de tirets. Ne demande jamais au joueur ce qu'il souhaite faire."
 )
 
 _session_context: list[dict] = []
@@ -139,7 +143,7 @@ def _stream_remote_sync(messages: list[dict], api_base: str, api_key: str, model
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
-            "User-Agent": "Infinitale/1.0",
+            "User-Agent": "Infinitale/2.0",
         },
         method="POST",
     )
@@ -265,7 +269,7 @@ async def generate_turn_stream(prompt: str, state_summary: str = ""):
             narrative_start = rest.lstrip("\r\n")
             if narrative_start:
                 yield ("token", narrative_start)
-        elif len(buffer) > 600 and not buffer.lstrip().startswith("{"):
+        elif len(buffer) > 650 and not buffer.lstrip().startswith("{"):
             yield ("state", {})
             header_parsed = True
             yield ("token", buffer)
@@ -280,13 +284,13 @@ async def generate_turn_stream(prompt: str, state_summary: str = ""):
             yield ("state", {})
             yield ("token", buffer)
 
+    # Anti-pollution : ne jamais stocker un refus de sécurité dans l'historique
     lower_resp = full_response.strip().lower()
     is_refusal = (
         lower_resp.startswith(("i'm sorry", "i cannot", "i can't", "sorry, i"))
         and "---" not in full_response
     )
     if is_refusal:
-        # Retire le dernier message joueur pour ne pas contaminer les tours suivants
         if _session_context and _session_context[-1].get("role") == "user":
             _session_context.pop()
     elif full_response:
