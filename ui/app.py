@@ -3,6 +3,7 @@ from datetime import datetime
 import random
 
 import numpy as np
+from rich.markup import escape
 from rich_pixels import Pixels
 from textual import work
 from textual.app import App, ComposeResult
@@ -13,6 +14,7 @@ from textual.widgets import Button, Input, RichLog, Static
 
 from ai import image_generator, llm_client
 from core import memory
+from core.combat import ENEMIES, CryptDuel, Encounter, Phase
 from core.engine import (
     PlayerState,
     apply_turn_effects,
@@ -22,7 +24,8 @@ from core.engine import (
     to_gothic,
 )
 from data.intro_frames import INTRO_FRAMES
-from ui.image_renderer import get_assets_path, load_image, load_pixel_array
+from ui.arena import ArenaScreen
+from ui.image_renderer import get_assets_path, get_scene_fallback_path, load_image, load_pixel_array
 from ui.scene_animator import (
     build_fade_frames,
     build_transition_frames,
@@ -661,6 +664,7 @@ class GameScreen(Screen):
         self.story_content = ""
 
         # État du moteur d'animation de scène
+        self._scene_refresh_pending = False
         self._scene_frames: list[Pixels] = []
         self._transition_frames: list[Pixels] = []
         self._current_arr: np.ndarray | None = None
@@ -690,7 +694,7 @@ class GameScreen(Screen):
                     yield Static("", id="story-view")
                 yield Static("", id="dialogue-banner")
                 yield Input(
-                    placeholder="> Décrivez votre action... ('sac', 'magie', 'carte', 'regen', 'menu')",
+                    placeholder="> Décrivez votre action... ('sac', 'magie', 'carte', 'arène', 'regen', 'menu')",
                     id="terminal-input",
                 )
 
@@ -735,7 +739,7 @@ class GameScreen(Screen):
             banner.remove_class("visible")
             inp.remove_class("in-dialogue")
             story_scroll.remove_class("in-dialogue")
-            inp.placeholder = "> Décrivez votre action... ('sac', 'magie', 'carte', 'regen', 'menu')"
+            inp.placeholder = "> Décrivez votre action... ('sac', 'magie', 'carte', 'arène', 'regen', 'menu')"
 
     def _viewport_pixel_size(self) -> tuple[int, int]:
         """Calcule la résolution pixel art (largeur, hauteur) adaptée au viewport central."""
@@ -760,16 +764,24 @@ class GameScreen(Screen):
     async def refresh_scene_async(self, force_regenerate: bool = False) -> None:
         """Génère/charge l'image de scène et précalcule sa boucle animée en arrière-plan."""
         ambiance = normalize_ambiance(self.player.ambiance, self.player.scene_tag)
-        self._art_status = f"{ambiance} (génération...)"
-        self._refresh_hud()
-
-        img_path, source = await image_generator.fetch_scene_image(
-            prompt=self.player.image_prompt,
-            scene_tag=self.player.scene_tag,
-            location=self.player.location,
-            ambiance=ambiance,
-            force_regenerate=force_regenerate,
-        )
+        local_only = bool(self.player.dialogue_with) and not force_regenerate
+        if local_only:
+            self._scene_refresh_pending = True
+            if self._current_arr is not None:
+                return
+            img_path = get_scene_fallback_path(self.player.scene_tag)
+            source = "local"
+        else:
+            self._scene_refresh_pending = False
+            self._art_status = f"{ambiance} (génération...)"
+            self._refresh_hud()
+            img_path, source = await image_generator.fetch_scene_image(
+                prompt=self.player.image_prompt,
+                scene_tag=self.player.scene_tag,
+                location=self.player.location,
+                ambiance=ambiance,
+                force_regenerate=force_regenerate,
+            )
 
         px_w, px_h = self._viewport_pixel_size()
         new_arr = await asyncio.to_thread(load_pixel_array, img_path, px_w, px_h, True)
@@ -870,6 +882,28 @@ class GameScreen(Screen):
         elif btn_id == "btn_quick_menu":
             self.action_open_menu()
 
+    def _finish_encounter(self, encounter: Encounter, duel: CryptDuel | None) -> None:
+        if duel is None:
+            return
+        self.player.inventory[:] = duel.inventory
+        self.player.hp = duel.hp
+        self.player.mana = duel.mana
+        self.player.is_dead = duel.hp <= 0
+        if duel.phase is Phase.VICTORY:
+            result = f"Tu as vaincu {encounter.name}."
+        elif self.player.is_dead:
+            result = f"Tu as succombé face à {encounter.name}."
+        else:
+            result = f"Tu as quitté le combat face à {encounter.name}."
+        self.player.history.append(f"[Tour {self.player.turn}] Combat : {result}")
+        self.player.history = self.player.history[-60:]
+        self.story_content = f"{self.story_content}\n\n{escape(result)}"
+        self.query_one("#story-view", Static).update(self.story_content)
+        self.query_one("#story-scroll", VerticalScroll).scroll_end(animate=False)
+        self._refresh_hud()
+        self._refresh_dialogue_ui()
+        self.query_one("#terminal-input", Input).focus()
+
     @work(exclusive=True, group="llm_turn")
     async def trigger_ai_action(self, prompt_text: str) -> None:
         story = self.query_one("#story-view", Static)
@@ -880,6 +914,12 @@ class GameScreen(Screen):
         inp.disabled = True
         base_content = self.story_content
         current_response = ""
+        encounter = None
+        recent_combat = next((entry for entry in reversed(self.player.history)
+                              if "] Combat : " in entry), "")
+        summary = self.player.state_context_for_llm()
+        if recent_combat:
+            summary += f"\n{recent_combat}"
 
         story.update(f"{base_content}\n\n[#88a8e8]_[/#88a8e8]")
         scroll.scroll_end(animate=False)
@@ -887,12 +927,16 @@ class GameScreen(Screen):
         try:
             async for event_type, payload in llm_client.generate_turn_stream(
                 prompt_text,
-                state_summary=self.player.state_context_for_llm(),
+                state_summary=summary,
             ):
                 if event_type == "state":
+                    encounter = Encounter.from_payload(payload.get("encounter"))
+                    if encounter is not None:
+                        payload = dict(payload, hp_delta=0, mana_delta=0, game_over=False)
                     events, scene_changed = apply_turn_effects(self.player, payload)
                     self._refresh_hud()
-                    if scene_changed:
+                    self._scene_refresh_pending |= scene_changed
+                    if self._scene_refresh_pending and not self.player.dialogue_with and encounter is None:
                         self.refresh_scene_async(force_regenerate=False)
                     for ev in events:
                         color = "#d9536f" if ("MORT" in ev or ev.startswith("-")) else "#c4a862"
@@ -920,6 +964,15 @@ class GameScreen(Screen):
             inp.disabled = False
             inp.focus()
 
+        if encounter is not None and not self.player.is_dead and self.is_current:
+            duel = CryptDuel(hp=self.player.hp, max_hp=self.player.max_hp, mana=self.player.mana,
+                             max_mana=self.player.max_mana, pattern_offset=ENEMIES.index(encounter.kind),
+                             inventory=list(self.player.inventory), message=f"{encounter.name} s'avance.")
+            self.app.push_screen(
+                ArenaScreen(encounter, duel),
+                lambda result: self._finish_encounter(encounter, result),
+            )
+
     def on_input_submitted(self, event: Input.Submitted) -> None:
         cmd = event.value.strip()
         if not cmd:
@@ -928,6 +981,9 @@ class GameScreen(Screen):
         event.input.value = ""
         low = cmd.lower()
 
+        if low in ("arene", "arène"):
+            self.app.push_screen(ArenaScreen(duel=CryptDuel(inventory=list(self.player.inventory))))
+            return
         if low in ("exit", "menu"):
             self.action_open_menu()
             return

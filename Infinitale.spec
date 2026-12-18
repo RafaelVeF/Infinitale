@@ -5,7 +5,7 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('ui/styles.tcss', 'ui')],
+    datas=[('ui/styles.tcss', 'ui'), ('assets/combat', 'assets/combat')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

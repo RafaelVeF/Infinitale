@@ -5,6 +5,8 @@ import json
 import re
 from typing import Any
 
+from core.world import WorldMemory, clean, key
+
 GOLD_ITEM_RE = re.compile(r"^\d*\s*pi[èe]ces?\s+d['’]or$\vert{}^or$", re.IGNORECASE)
 VALID_AMBIANCES = ("fire", "fog", "rain", "storm", "embers", "dust", "stars", "none")
 
@@ -95,6 +97,7 @@ class PlayerState:
     image_prompt: str = "damp stone medieval cellar lit by a single flickering candle"
     dialogue_with: str | None = None
     is_dead: bool = False
+    world: WorldMemory = field(default_factory=WorldMemory)
 
     def to_dict(self) -> dict[str, Any]:
         """Sérialise l'état du joueur pour la sauvegarde."""
@@ -117,6 +120,7 @@ class PlayerState:
             "image_prompt": self.image_prompt,
             "dialogue_with": self.dialogue_with,
             "is_dead": self.is_dead,
+            "world": self.world.to_dict(),
         }
 
     @classmethod
@@ -177,6 +181,7 @@ class PlayerState:
             turn=max(1, int(data.get("turn", 1))),
             location=location,
             visited_locations=visited,
+            world=WorldMemory.from_dict(data.get("world"), [*visited, location]),
             inventory=inventory,
             spells=spells,
             relations=relations,
@@ -233,7 +238,8 @@ class PlayerState:
         return (
             f"[ÉTAT ACTUEL : Tour={self.turn}, PV={self.hp}/{self.max_hp}, Mana={self.mana}/{self.max_mana}, "
             f"Or={self.gold}, Lieu={self.location}, Dialogue={dlg_text}, "
-            f"Sorts=[{spell_text}], Inventaire=[{inv_text}], Relations=[{rel_text}]]"
+            f"Sorts=[{spell_text}], Inventaire=[{inv_text}], Relations=[{rel_text}]]\n"
+            f"MÉMOIRE DU MONDE : {self.world.context(self.location, self.dialogue_with)}"
         )
 
 
@@ -302,8 +308,11 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> tuple[lis
     # 4. Changement de lieu + mise à jour de la carte
     new_location = effects.get("location")
     if isinstance(new_location, str) and new_location.strip():
-        clean_loc = new_location.strip()[:45]
-        if clean_loc.lower() != state.location.lower():
+        clean_loc = clean(new_location, 45)
+        known = next((name for name in state.visited_locations if key(name) == key(clean_loc)), clean_loc)
+        if key(known) != key(state.location):
+            state.world.travel(state.location, known)
+            clean_loc = known
             state.location = clean_loc
             scene_changed = True
             events.append(f"Lieu : {state.location}")
@@ -395,6 +404,7 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> tuple[lis
 
             migrated_data: dict[str, Any] | None = None
             if rename_from and rename_from.lower() != npc.lower():
+                state.world.rename_npc(rename_from, npc)
                 old_key = next((k for k in state.relations if k.lower() == rename_from.lower()), None)
                 if old_key is not None:
                     migrated_data = state.relations.pop(old_key)
@@ -415,6 +425,8 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> tuple[lis
                 events.append(f"Relation {key} ({delta_r:+d} -> {label})")
             elif existing_key is None and migrated_data is None:
                 events.append(f"Rencontre : {key} ({label})")
+
+    state.world.apply(state.location, effects.get("world"))
 
     # 11. Mort du personnage
     if state.hp <= 0 or bool(effects.get("game_over", False)):
