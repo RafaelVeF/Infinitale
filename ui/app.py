@@ -1,30 +1,39 @@
 import asyncio
 from datetime import datetime
+from time import monotonic
+from pathlib import Path
 import random
 
 import numpy as np
 from rich.markup import escape
+from rich.text import Text
 from rich_pixels import Pixels
 from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, Input, RichLog, Static
+from textual.widgets import Button as BaseButton, Input, RichLog, Static
 
 from ai import image_generator, llm_client
 from core import memory
-from core.combat import ENEMIES, CryptDuel, Encounter, Phase
+from core.chronicle import snapshot
+from core.encounters import practice_payload, RANKS
+from core.combat import ANGEL_NAME, FALLEN_ANGEL, CryptDuel, Encounter, Phase
 from core.engine import (
     PlayerState,
     apply_turn_effects,
-    relation_gauge,
     relation_status,
-    stylize_dropcap,
     to_gothic,
 )
 from data.intro_frames import INTRO_FRAMES
+from ui.exploration import Landscape, scene_rows, Crest, NAVIGATION, narrative, restore_story, vitals
 from ui.arena import ArenaScreen
+from ui.chronicle import CharacterModal
+from ui.combat_screen import GraphicalCombatScreen
+from ui.inventory import InventoryModal
+from ui.world_map import MapModal
+from ui.theme import Pillar, RunicButton as Button
 from ui.image_renderer import get_assets_path, get_scene_fallback_path, load_image, load_pixel_array
 from ui.scene_animator import (
     build_fade_frames,
@@ -45,7 +54,7 @@ TITLE_ART = r"""
  |___||_| |_||_| |_||_| |_||_| \__|\__,_||_| \___|
 """
 
-GLOW_CYCLE = ["#dce6f9", "#a5c4ff", "#7aa2f7", "#8da4d6", "#a5c4ff"]
+GLOW_CYCLE = ["#d1a96c", "#e7c68b", "#f7e1ae", "#e7c68b"]
 FOG_GLYPHS = [" ", " ", " ", " ", "░", "▒", "·", ".", " "]
 
 
@@ -95,17 +104,16 @@ class InGameMenu(ModalScreen):
     BINDINGS = [Binding("escape", "dismiss_menu", "Fermer")]
 
     def compose(self) -> ComposeResult:
-        with Container(id="menu-dialog"):
-            yield Static(f"[bold #a5c4ff]── {to_gothic('Menu')} ──[/bold #a5c4ff]\n", classes="title-text")
-            yield Button(to_gothic("Continuer"), id="btn_continue", classes="menu-button")
-            yield Button(to_gothic("Sauvegarder"), id="btn_save", classes="menu-button")
-            yield Button(to_gothic("Configuration IA"), id="btn_ai", classes="menu-button")
-            yield Button(to_gothic("Retour au Menu"), id="btn_to_main", classes="menu-button")
+        with VerticalScroll(id="menu-dialog"):
+            yield Static("◆   P A U S E   ◆",classes="modal-header")
+            for title,slug in (("Continuer","continue"),("Sauvegarder","save"),
+                               ("Configuration IA","ai"),("Écran titre","to_main")):
+                yield Button(title,id="btn_"+slug,classes="menu-button")
 
     def action_dismiss_menu(self) -> None:
         self.dismiss(None)
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
+    def on_button_pressed(self, event: BaseButton.Pressed) -> None:
         if event.button.id == "btn_continue":
             self.dismiss(None)
         elif event.button.id == "btn_save":
@@ -114,43 +122,6 @@ class InGameMenu(ModalScreen):
             self.app.push_screen(AISettingsScreen())
         elif event.button.id == "btn_to_main":
             self.dismiss("main_menu")
-
-
-class InventoryModal(ModalScreen):
-    """Besace du joueur ; cliquer un objet pré-remplit une action."""
-
-    BINDINGS = [Binding("escape", "close_modal", "Fermer")]
-
-    def __init__(self, player: PlayerState) -> None:
-        super().__init__()
-        self.player = player
-
-    def compose(self) -> ComposeResult:
-        with Container(id="modal-panel"):
-            yield Static(
-                f"[bold #a5c4ff]── {to_gothic('Besace de ' + self.player.name)} ──[/bold #a5c4ff]\n"
-                f"[dim]Or : [bold #c4a862]{self.player.gold} po[/bold #c4a862] — Cliquez un objet pour l'utiliser[/dim]",
-                classes="modal-header",
-            )
-            with VerticalScroll(id="modal-scroll"):
-                if not self.player.inventory:
-                    yield Static("[dim]Votre besace est vide.[/dim]", classes="modal-empty")
-                else:
-                    for idx, item in enumerate(self.player.inventory):
-                        yield Button(f"- {item}", id=f"use_item_{idx}", classes="item-button")
-            yield Button(to_gothic("Fermer"), id="btn_close_inv", classes="menu-button")
-
-    def action_close_modal(self) -> None:
-        self.dismiss(None)
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        btn_id = event.button.id or ""
-        if btn_id == "btn_close_inv":
-            self.dismiss(None)
-        elif btn_id.startswith("use_item_"):
-            idx = int(btn_id.replace("use_item_", ""))
-            if 0 <= idx < len(self.player.inventory):
-                self.dismiss(self.player.inventory[idx])
 
 
 class MagicModal(ModalScreen):
@@ -164,24 +135,20 @@ class MagicModal(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Container(id="modal-panel"):
-            yield Static(
-                f"[bold #a5c4ff]── {to_gothic('Grimoire')} ──[/bold #a5c4ff]\n"
-                f"[dim]Mana : [bold #6b93e0]{self.player.mana}/{self.player.max_mana}[/bold #6b93e0] "
-                "— Cliquez un sort pour le lancer[/dim]",
-                classes="modal-header",
-            )
+            yield Static(f"✧   GRIMOIRE   ✧\n[#91bff8]Mana  {self.player.mana}/{self.player.max_mana}[/]    ·    Choisis un sort à préparer",
+                         classes="modal-header")
             with VerticalScroll(id="modal-scroll"):
                 if not self.player.spells:
                     yield Static("[dim]Aucun sort inscrit dans votre grimoire.[/dim]", classes="modal-empty")
                 else:
                     for idx, spell in enumerate(self.player.spells):
-                        yield Button(f"- {spell}", id=f"cast_spell_{idx}", classes="item-button")
-            yield Button(to_gothic("Fermer"), id="btn_close_magic", classes="menu-button")
+                        yield Button(Text("✧  "+spell), id=f"cast_spell_{idx}", classes="item-button")
+            yield Button("Fermer", id="btn_close_magic", classes="menu-button")
 
     def action_close_modal(self) -> None:
         self.dismiss(None)
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
+    def on_button_pressed(self, event: BaseButton.Pressed) -> None:
         btn_id = event.button.id or ""
         if btn_id == "btn_close_magic":
             self.dismiss(None)
@@ -189,41 +156,6 @@ class MagicModal(ModalScreen):
             idx = int(btn_id.replace("cast_spell_", ""))
             if 0 <= idx < len(self.player.spells):
                 self.dismiss(self.player.spells[idx])
-
-
-class MapModal(ModalScreen):
-    """Carte des lieux explorés ; cliquer un lieu pré-remplit le déplacement."""
-
-    BINDINGS = [Binding("escape", "close_modal", "Fermer")]
-
-    def __init__(self, player: PlayerState) -> None:
-        super().__init__()
-        self.player = player
-
-    def compose(self) -> ComposeResult:
-        with Container(id="modal-panel"):
-            yield Static(
-                f"[bold #a5c4ff]── {to_gothic('Carte des Lieux')} ──[/bold #a5c4ff]\n"
-                f"[dim]Position actuelle : [bold #dce6f9]{self.player.location}[/bold #dce6f9][/dim]",
-                classes="modal-header",
-            )
-            with VerticalScroll(id="modal-scroll"):
-                for idx, loc in enumerate(self.player.visited_locations):
-                    marker = " (actuel)" if loc.lower() == self.player.location.lower() else ""
-                    yield Button(f"- {loc}{marker}", id=f"goto_loc_{idx}", classes="item-button")
-            yield Button(to_gothic("Fermer"), id="btn_close_map", classes="menu-button")
-
-    def action_close_modal(self) -> None:
-        self.dismiss(None)
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        btn_id = event.button.id or ""
-        if btn_id == "btn_close_map":
-            self.dismiss(None)
-        elif btn_id.startswith("goto_loc_"):
-            idx = int(btn_id.replace("goto_loc_", ""))
-            if 0 <= idx < len(self.player.visited_locations):
-                self.dismiss(self.player.visited_locations[idx])
 
 
 class RelationsModal(ModalScreen):
@@ -237,85 +169,35 @@ class RelationsModal(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Container(id="modal-panel"):
-            yield Static(
-                f"[bold #a5c4ff]── {to_gothic('Relations')} ──[/bold #a5c4ff]\n"
-                "[dim]Alliances, méfiances et rancunes enregistrées.[/dim]",
-                classes="modal-header",
-            )
+            yield Static("◇   RELATIONS   ◇", classes="modal-header")
             with VerticalScroll(id="modal-scroll"):
                 if not self.player.relations:
-                    yield Static(
-                        "[dim]Aucune rencontre notable enregistrée.[/dim]",
-                        classes="modal-empty",
-                    )
-                else:
-                    sorted_rels = sorted(
-                        self.player.relations.items(),
-                        key=lambda kv: kv[1].get("score", 0),
-                        reverse=True,
-                    )
-                    for npc, info in sorted_rels:
-                        score = int(info.get("score", 0))
-                        note = info.get("note", "")
-                        label, color = relation_status(score)
-                        gauge = relation_gauge(score, width=14)
-                        note_line = f"\n[dim]  | {note}[/dim]" if note else ""
-                        yield Static(
-                            f"[bold #dce6f9]{npc}[/bold #dce6f9]  "
-                            f"[{color}][b]{label}[/b] ({score:+d})[/{color}]\n"
-                            f"  {gauge}{note_line}",
-                            classes="rel-card",
-                        )
-            yield Button(to_gothic("Fermer"), id="btn_close_rel", classes="menu-button")
+                    yield Static("Tes rencontres marquantes apparaîtront ici.", classes="modal-empty")
+                from core.world import key
+                for name, info in sorted(self.player.relations.items(),
+                                         key=lambda pair: pair[1].get("score",0),reverse=True):
+                    score = int(info.get("score",0))
+                    label,color = relation_status(score)
+                    npc = self.player.world.npcs.get(key(name),{})
+                    card = Text(name,style="bold #f6db9d")
+                    card.append(f"   {label}  {score:+d}\n",style=color)
+                    pos = max(0,min(20,round((score+100)/10)))
+                    for i in range(21):
+                        card.append("◆" if i==pos else "│" if i==10 else "─",
+                                    style=color if i==pos else "#896744")
+                    if npc.get("location"):
+                        card.append("\n⌖  "+npc["location"],style="#cfad78")
+                    if info.get("note"):
+                        card.append("\n"+info["note"],style="#ede1ce")
+                    yield Static(card,classes="rel-card")
+            yield Button("Fermer", id="btn_close_rel", classes="menu-button")
 
     def action_close_modal(self) -> None:
         self.app.pop_screen()
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
+    def on_button_pressed(self, event: BaseButton.Pressed) -> None:
         if event.button.id == "btn_close_rel":
             self.app.pop_screen()
-
-
-class CharacterModal(ModalScreen):
-    """Fiche personnage détaillée et chronique des événements."""
-
-    BINDINGS = [Binding("escape", "close_modal", "Fermer")]
-
-    def __init__(self, player: PlayerState) -> None:
-        super().__init__()
-        self.player = player
-
-    def compose(self) -> ComposeResult:
-        history_lines = "\n".join(f"- {entry}" for entry in reversed(self.player.history))
-        with Container(id="modal-panel"):
-            yield Static(
-                f"[bold #a5c4ff]── {to_gothic('Chronique de ' + self.player.name)} ──[/bold #a5c4ff]",
-                classes="modal-header",
-            )
-            yield Static(
-                f"PV : {self.player.hp_bar(14)} [b]{self.player.hp}/{self.player.max_hp}[/b]   |   "
-                f"Mana : {self.player.mana_bar(10)} [b]{self.player.mana}/{self.player.max_mana}[/b]\n"
-                f"Or : [bold #c4a862]{self.player.gold} po[/bold #c4a862]   |   "
-                f"Tour : [b]{self.player.turn}[/b]   |   "
-                f"Lieu : [bold #88a8e8]{self.player.location}[/bold #88a8e8]",
-                id="char-summary",
-            )
-            yield Static("[dim]Derniers événements :[/dim]", classes="field-label")
-            with VerticalScroll(id="modal-scroll"):
-                yield Static(history_lines or "[dim]Aucun événement.[/dim]", id="history-list")
-            yield Button(to_gothic("Fermer"), id="btn_close_char", classes="menu-button")
-
-    def action_close_modal(self) -> None:
-        self.app.pop_screen()
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "btn_close_char":
-            self.app.pop_screen()
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# ECRAN MULTI-SLOTS DE SAUVEGARDE
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 class SaveSlotsScreen(Screen):
@@ -372,7 +254,7 @@ class SaveSlotsScreen(Screen):
     def action_go_back(self) -> None:
         self.app.pop_screen()
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
+    def on_button_pressed(self, event: BaseButton.Pressed) -> None:
         btn_id = event.button.id or ""
         if btn_id == "btn_slot_back":
             self.app.pop_screen()
@@ -454,7 +336,7 @@ class AISettingsScreen(Screen):
             f"Preset sélectionné : [b]{provider.upper()}[/b] ({model})"
         )
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
+    def on_button_pressed(self, event: BaseButton.Pressed) -> None:
         btn_id = event.button.id
         if btn_id == "preset_groq":
             self._apply_preset("remote", "[https://api.groq.com/openai/v1](https://api.groq.com/openai/v1)", "openai/gpt-oss-120b")
@@ -573,10 +455,10 @@ class IntroScreen(Screen):
             if step.get("type") == "title":
                 self._frames = []
                 text_widget.update("")
-                gradient = ["#080b14", "#1b2440", "#465d96", "#88a8e8", "#dce6f9", "#88a8e8", "#1b2440", "#000000"]
-                for col in gradient:
-                    image_widget.update(f"\n\n[bold {col}]{TITLE_ART}[/bold {col}]")
-                    await asyncio.sleep(0.32 if col != "#dce6f9" else 1.2)
+                from ui.prologue import title_frame
+                for tick in range(66):
+                    image_widget.update(title_frame(TITLE_ART, px_w, tick/65))
+                    await asyncio.sleep(.055)
                 image_widget.update("")
                 continue
 
@@ -588,7 +470,7 @@ class IntroScreen(Screen):
             if image_file and (image_file != last_image_file or camera != "static"):
                 path = get_assets_path(image_file)
                 first_arr, anim_frames = await asyncio.to_thread(
-                    precompute_cinematic_frames, path, px_w, px_h, ambiance, camera, 24
+                    precompute_cinematic_frames, path, px_w, px_h, ambiance, camera, 42
                 )
                 last_image_file = image_file
                 last_arr = first_arr
@@ -607,8 +489,9 @@ class IntroScreen(Screen):
             displayed = ""
             for char in raw_text:
                 displayed += char
-                text_widget.update(displayed)
-                await asyncio.sleep(TEXT_SPEED)
+                text_widget.update(Text(displayed,style="#efdab4") + Text("▏",style="#b38b51"))
+                await asyncio.sleep(TEXT_SPEED + (.11 if char in ".?!…" else .04 if char == "," else 0))
+            text_widget.update(Text(displayed,style="#efdab4"))
 
             # 4. Pause interactive pour demander le nom du héros
             if step.get("ask_name") and not self.hero_name:
@@ -665,48 +548,57 @@ class GameScreen(Screen):
 
         # État du moteur d'animation de scène
         self._scene_refresh_pending = False
-        self._scene_frames: list[Pixels] = []
-        self._transition_frames: list[Pixels] = []
+        self._scene_frames: list = []
+        self._transition_frames: list = []
         self._current_arr: np.ndarray | None = None
         self._frame_idx = 0
-        self._art_status = "chargement..."
+        self._waiting = False
+        self._pulse = 0
+        self._scene_path = None
+        self._shown_location = None
+        self._resize_timer = None
+        self._typing_until = 0.0
+        self._story_limit = 16
 
     def compose(self) -> ComposeResult:
-        yield AmbientFogBar(id="ambient-fog")
         with Horizontal(id="game-main"):
-            # ── Colonne 1 (Gauche) : Menu intuitif vertical ──────────
-            with Vertical(id="left-menu"):
-                yield Static(f"[bold #a5c4ff]{to_gothic('Infinitale')}[/bold #a5c4ff]", id="side-brand")
-                yield Button(to_gothic("Inventaire"), id="btn_quick_inv", classes="side-btn")
-                yield Button(to_gothic("Relations"), id="btn_quick_rel", classes="side-btn")
-                yield Button(to_gothic("Magie"), id="btn_quick_magic", classes="side-btn")
-                yield Button(to_gothic("Carte"), id="btn_quick_map", classes="side-btn")
-                yield Button(to_gothic("Chronique"), id="btn_quick_char", classes="side-btn")
-                yield Button(to_gothic("Regenerer"), id="btn_regen_art", classes="side-btn")
-                yield Button(to_gothic("Sauver"), id="btn_quick_save", classes="side-btn")
-                yield Button(to_gothic("Menu"), id="btn_quick_menu", classes="side-btn")
-
-            # ── Colonne 2 (Centre) : Grand Viewport + Narration + Saisie
+            with VerticalScroll(id="left-menu"):
+                yield Crest(id="side-brand")
+                for i,(icon,label,key) in enumerate(NAVIGATION):
+                    if i==5:
+                        yield Static("───  ◆  ───",id="rail-rule")
+                    button = Button(f"{icon}  {label}",id="btn_"+key,classes="side-btn")
+                    button.tooltip = label
+                    yield button
             with Vertical(id="center-pane"):
+                yield Static(id="compact-vitals")
                 with Container(id="scene-frame"):
-                    yield Static("", id="scene-image")
+                    yield Landscape(id="scene-image")
                 with VerticalScroll(id="story-scroll"):
+                    yield BaseButton("↑  Lire les passages précédents",id="older-story")
                     yield Static("", id="story-view")
+                    yield Static("", id="live-story")
                 yield Static("", id="dialogue-banner")
-                yield Input(
-                    placeholder="> Décrivez votre action... ('sac', 'magie', 'carte', 'arène', 'regen', 'menu')",
-                    id="terminal-input",
-                )
-
-            # ── Colonne 3 (Droite) : Fiche Perso + Historique ────────
+                yield Input(placeholder="Décris ton action…", id="terminal-input")
             with Vertical(id="right-pane"):
-                yield Static(self.player.format_hud_card(), id="hud-card")
-                yield RichLog(id="terminal-history", markup=True, auto_scroll=True)
+                yield Static(id="hud-card")
+                with Vertical(id="local-leads"):
+                    for i in range(3):
+                        yield BaseButton("",id=f"lead-{i}",classes="lead-btn")
+                yield RichLog(id="terminal-history", markup=False, wrap=True,
+                              min_width=1, max_lines=250, auto_scroll=True)
 
     def _refresh_hud(self) -> None:
-        self.query_one("#hud-card", Static).update(
-            self.player.format_hud_card(art_status=self._art_status)
-        )
+        self.query_one("#hud-card",Static).update(vitals(self.player))
+        self.query_one("#compact-vitals",Static).update(vitals(self.player,True))
+        self.query_one("#scene-frame").border_title = Text(" ◆  "+self.player.location+"  ◆ ")
+        leads = self.player.world.place(self.player.location).get("leads",[])[:3]
+        self.query_one("#local-leads").display = bool(leads)
+        for i,button in enumerate(self.query(".lead-btn")):
+            button.display = i<len(leads)
+            if button.display:
+                button.label = Text("› "+leads[i],overflow="ellipsis")
+                button.tooltip = Text(leads[i])
         self._refresh_dialogue_ui()
 
     def _refresh_dialogue_ui(self) -> None:
@@ -727,53 +619,80 @@ class GameScreen(Screen):
                 status_suffix = f"  [{col}]({lbl})[/{col}]"
 
             banner.update(
-                f"[bold #a5c4ff]{to_gothic('Dialogue')}[/bold #a5c4ff]  —  "
-                f"[bold #dce6f9]{npc}[/bold #dce6f9]{status_suffix}"
+                "[bold #99d6cf]Dialogue  ·  [/]"
+                f"[bold #f6e5c4]{escape(npc)}[/]{status_suffix}"
             )
             banner.add_class("visible")
             inp.add_class("in-dialogue")
             story_scroll.add_class("in-dialogue")
-            inp.placeholder = f"> Parler à {npc}..."
+            inp.placeholder = f"Parler à {npc}…"
         else:
             banner.update("")
             banner.remove_class("visible")
             inp.remove_class("in-dialogue")
             story_scroll.remove_class("in-dialogue")
-            inp.placeholder = "> Décrivez votre action... ('sac', 'magie', 'carte', 'arène', 'regen', 'menu')"
+            inp.placeholder = "Décris ton action…"
 
     def _viewport_pixel_size(self) -> tuple[int, int]:
         """Calcule la résolution pixel art (largeur, hauteur) adaptée au viewport central."""
-        console_w = max(80, self.app.console.width)
-        console_h = max(24, self.app.console.height)
-        px_w = max(48, min(116, int(console_w * 0.52)))
-        # rich-pixels utilise 2 pixels verticaux par ligne de terminal
-        px_h = max(18, min(42, int(console_h * 0.85)))
+        area = self.query_one("#scene-image", Static).content_size
+        px_w = area.width or int(self.app.console.width*.52)
+        px_h = 2*area.height if area.height else int(self.app.console.height*.85)
+        px_w = max(16,min(180,px_w))
+        px_h = max(8,min(96,px_h))
         return px_w, px_h
 
     def _tick_scene(self) -> None:
         """Affiche la frame suivante de l'animation de scène (~10 FPS, zéro calcul)."""
-        img_widget = self.query_one("#scene-image", Static)
-        if self._transition_frames:
-            img_widget.update(self._transition_frames.pop(0))
+        if not self.is_current:
             return
-        if self._scene_frames:
-            img_widget.update(self._scene_frames[self._frame_idx % len(self._scene_frames)])
+        if self._waiting:
+            self._pulse += 1
+            if self._pulse%3==0:
+                dots = ("·  ","·· ","···"," ··","  ·","   ")[self._pulse//3%6]
+                self.query_one("#terminal-input").border_title = f" Le récit se tisse {dots} "
+        if monotonic() < self._typing_until:
+            return
+        img_widget = self.query_one(Landscape)
+        if self._transition_frames:
+            img_widget.show(self._transition_frames.pop(0))
+        elif self._scene_frames:
+            img_widget.show(self._scene_frames[self._frame_idx % len(self._scene_frames)])
             self._frame_idx = (self._frame_idx + 1) % len(self._scene_frames)
 
+    def on_key(self,event):
+        if self.is_current:
+            self._typing_until = monotonic()+.65
+
+    def on_input_changed(self,event: Input.Changed):
+        if event.input.id == "terminal-input":
+            self._typing_until = monotonic()+.65
+
     @work(exclusive=True, group="scene_art")
-    async def refresh_scene_async(self, force_regenerate: bool = False) -> None:
+    async def refresh_scene_async(self, force_regenerate: bool = False, cached_only: bool = False) -> None:
         """Génère/charge l'image de scène et précalcule sa boucle animée en arrière-plan."""
         ambiance = normalize_ambiance(self.player.ambiance, self.player.scene_tag)
-        local_only = bool(self.player.dialogue_with) and not force_regenerate
+        location = self.player.location
+        self.player.ensure_scene_prompt()
+        scene_key = (self.player.scene_tag, self.player.image_prompt, ambiance)
+        self.player.remember_scene()
+        cached = None if force_regenerate else image_generator.find_cached_scene(
+            location, self.player.world.place(location)["scene"]
+        )
+        local_only = bool(self.player.dialogue_with) and not force_regenerate and not cached
         if local_only:
             self._scene_refresh_pending = True
-            if self._current_arr is not None:
+            if self._current_arr is not None and location == self._shown_location:
                 return
             img_path = get_scene_fallback_path(self.player.scene_tag)
             source = "local"
+        elif cached or cached_only:
+            self._scene_refresh_pending = False
+            img_path = cached or get_scene_fallback_path(self.player.scene_tag)
+            source = "cache" if cached else "local"
         else:
             self._scene_refresh_pending = False
-            self._art_status = f"{ambiance} (génération...)"
+            self.query_one("#scene-frame").border_subtitle = " Le lieu se dessine… "
             self._refresh_hud()
             img_path, source = await image_generator.fetch_scene_image(
                 prompt=self.player.image_prompt,
@@ -785,24 +704,69 @@ class GameScreen(Screen):
 
         px_w, px_h = self._viewport_pixel_size()
         new_arr = await asyncio.to_thread(load_pixel_array, img_path, px_w, px_h, True)
-        new_frames = await asyncio.to_thread(precompute_scene_frames, new_arr, ambiance, 24)
+        if self._current_arr is None and self.player.location == location:
+            self.query_one(Landscape).show(scene_rows(new_arr))
+        new_frames = await asyncio.to_thread(precompute_scene_frames, new_arr, ambiance, 24, scene_rows)
 
+        trans = []
         if self._current_arr is not None:
-            trans = await asyncio.to_thread(build_transition_frames, self._current_arr, new_arr, 6)
-            self._transition_frames = trans
+            trans = await asyncio.to_thread(build_transition_frames, self._current_arr, new_arr, 6, scene_rows)
 
+        current = (self.player.scene_tag, self.player.image_prompt,
+                   normalize_ambiance(self.player.ambiance, self.player.scene_tag))
+        if self.player.location != location or current != scene_key:
+            return
+        if Path(img_path).name.startswith("scene_"):
+            self.player.remember_scene(Path(img_path).name)
+        self._transition_frames = trans
         self._current_arr = new_arr
         self._scene_frames = new_frames
         self._frame_idx = 0
-        self._art_status = f"{ambiance} [{source}]"
+        self._scene_path = img_path
+        self._shown_location = location
+        self.query_one("#scene-frame").border_subtitle = " Illustration locale " if source.startswith("fallback") else ""
         self._refresh_hud()
+        if self._viewport_pixel_size() != (px_w,px_h):
+            self._fit_scene()
+
+    def on_resize(self) -> None:
+        self.set_class(self.size.width < 101 or self.size.height < 26, "tight")
+        narrow = self.size.width < 73
+        self.set_class(narrow, "narrow")
+        for button,(icon,label,_) in zip(self.query(".side-btn"),NAVIGATION):
+            button.label = icon if narrow else f"{icon}  {label}"
+        self.set_class(self.size.height < 34, "short")
+        if self._resize_timer:
+            self._resize_timer.stop()
+        self._resize_timer = self.set_timer(.25,self._fit_scene)
+
+    @work(exclusive=True,group="scene_resize")
+    async def _fit_scene(self):
+        path = self._scene_path
+        if not path or self._current_arr is None:
+            return
+        w,h = self._viewport_pixel_size()
+        if self._current_arr.shape[:2]==(h,w):
+            return
+        ambiance = normalize_ambiance(self.player.ambiance,self.player.scene_tag)
+        arr = await asyncio.to_thread(load_pixel_array,path,w,h,True)
+        frames = await asyncio.to_thread(precompute_scene_frames,arr,ambiance,24,scene_rows)
+        if path == self._scene_path and (w,h)==self._viewport_pixel_size():
+            self._transition_frames = []
+            self._scene_frames,self._current_arr,self._frame_idx = frames,arr,0
 
     def on_mount(self) -> None:
-        cfg = llm_client.get_llm_config()
+        self.query_one("#hud-card").border_title = " Voyageur "
+        self.query_one("#terminal-history").border_title = " Journal "
+        self.query_one("#local-leads").border_title = " Pistes "
+        self.query_one("#story-scroll").border_title = " Récit "
+        self.query_one("#terminal-input").border_title = " À toi de jouer "
+        self.query_one("#btn_regen_art").tooltip = "Générer une nouvelle illustration du lieu"
         log = self.query_one("#terminal-history", RichLog)
-        log.write(f"[dim]IA : {cfg['effective_provider'].upper()} ({cfg['model']})[/dim]")
+        for entry in self.player.history[-8:]:
+            log.write(Text(entry,style="#bda989"))
         self._refresh_hud()
-        self.set_interval(0.10, self._tick_scene)
+        self.set_interval(0.14, self._tick_scene)
         self.refresh_scene_async(force_regenerate=False)
         self.query_one("#terminal-input").focus()
 
@@ -810,16 +774,16 @@ class GameScreen(Screen):
         saved_ctx = self.save_data.get("llm_context", [])
         if saved_story and saved_ctx:
             llm_client.restore_context(saved_ctx)
-            self.story_content = saved_story
-            self.query_one("#story-view", Static).update(self.story_content)
+            self.story_content = restore_story(saved_story)
+            self._paint_story()
             self.query_one("#story-scroll", VerticalScroll).scroll_end(animate=False)
-            log.write("[#88a8e8]Partie restaurée.[/#88a8e8]")
+            log.write(Text("◆ Partie restaurée",style="#edc27a"))
         else:
             llm_client.reset_context()
             self.trigger_ai_action(
                 "Le joueur se réveille dans une cave humide. "
                 "Il fait noir, il sent l'humidité des pierres. "
-                "Une bougie et un briquet de silex sont à portée de main. Décris la scène d'ouverture."
+                "Une bougie et un briquet de silex sont à portée de main. Décris la scène d'ouverture.", opening=True
             )
 
     def save_progress(self) -> None:
@@ -852,19 +816,56 @@ class GameScreen(Screen):
         inp.focus()
 
     def _on_inventory_selected(self, item_name: str | None) -> None:
-        self._prefill_input(f"J'utilise {item_name} " if item_name else None)
+        field = self.query_one("#terminal-input", Input)
+        field.focus()
+        self._refresh_hud()
+        if item_name and not field.disabled:
+            field.post_message(Input.Submitted(field, f"J'utilise {item_name}."))
 
     def _on_spell_selected(self, spell_name: str | None) -> None:
         self._prefill_input(f"Je lance le sort {spell_name} " if spell_name else None)
 
     def _on_map_selected(self, loc_name: str | None) -> None:
-        if loc_name and loc_name.lower() != self.player.location.lower():
-            self._prefill_input(f"Je retourne vers {loc_name}")
-        else:
-            self.query_one("#terminal-input", Input).focus()
+        field = self.query_one("#terminal-input", Input)
+        field.focus()
+        if not loc_name or field.disabled:
+            return
+        route = self.player.fast_travel(loc_name)
+        if not route:
+            return
+        line = f"Tu suis le chemin connu jusqu’à {route[-1]}."
+        self.story_content = f"{self.story_content}\n\n{escape(line)}"
+        self._paint_story()
+        self.query_one("#story-scroll", VerticalScroll).scroll_end(animate=False)
+        self.query_one("#terminal-history", RichLog).write(Text(" → ".join(route), style="#e7c68b"))
+        self._refresh_hud()
+        self._refresh_dialogue_ui()
+        self.refresh_scene_async()
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
+    def _paint_story(self, older=False):
+        # Keep the whole save, but lay out just the latest exchanges on each turn.
+        self._story_limit = self._story_limit+24 if older else 16
+        parts = self.story_content.rsplit("\n\n",self._story_limit)
+        more = len(parts)>self._story_limit
+        self.query_one("#older-story").display = more
+        self.query_one("#story-view",Static).update("\n\n".join(parts[-self._story_limit:]))
+
+    def on_button_pressed(self, event: BaseButton.Pressed) -> None:
         btn_id = event.button.id
+        if btn_id == "older-story":
+            scroll = self.query_one("#story-scroll",VerticalScroll)
+            previous = scroll.max_scroll_y
+            self._paint_story(older=True)
+            self.call_after_refresh(lambda: scroll.scroll_to(y=max(0,scroll.max_scroll_y-previous-4),animate=False))
+            return
+        if btn_id and btn_id.startswith("lead-"):
+            field = self.query_one("#terminal-input", Input)
+            if not field.disabled:
+                leads = self.player.world.place(self.player.location).get("leads",[])
+                i = int(btn_id[-1])
+                if i < len(leads):
+                    self._prefill_input("J’examine cette piste : "+leads[i])
+            return
         if btn_id == "btn_quick_inv":
             self.app.push_screen(InventoryModal(self.player), self._on_inventory_selected)
         elif btn_id == "btn_quick_rel":
@@ -882,9 +883,26 @@ class GameScreen(Screen):
         elif btn_id == "btn_quick_menu":
             self.action_open_menu()
 
+    def _open_combat(self, duel: CryptDuel, encounter: Encounter | None = None, *, practice: bool = False) -> None:
+        def finish(result: CryptDuel | None) -> None:
+            if result is None:
+                self.app.push_screen(ArenaScreen(encounter, duel), complete)
+            else:
+                complete(result)
+
+        def complete(result: CryptDuel | None) -> None:
+            if encounter is not None and not practice:
+                self._finish_encounter(encounter, result)
+            else:
+                self.query_one("#terminal-input", Input).focus()
+
+        self.app.push_screen(GraphicalCombatScreen(duel, encounter), finish)
+
     def _finish_encounter(self, encounter: Encounter, duel: CryptDuel | None) -> None:
         if duel is None:
             return
+        self.player.dialogue_with = None
+        self.player.chronicle.battle(self.player,encounter,duel,duel.phase is Phase.VICTORY)
         self.player.inventory[:] = duel.inventory
         self.player.hp = duel.hp
         self.player.mana = duel.mana
@@ -895,18 +913,28 @@ class GameScreen(Screen):
             result = f"Tu as succombé face à {encounter.name}."
         else:
             result = f"Tu as quitté le combat face à {encounter.name}."
+        if duel.rank != "normal":
+            result += f" ({RANKS[duel.rank][0]}, {duel.turn} tour(s)" + (", phase II" if duel.awakened else "") + ")"
+        self.player.world.remember(f"Combat contre {encounter.name}", result, self.player.location)
+        if duel.phase is Phase.VICTORY:
+            self.player.world.apply(self.player.location, {"npcs": [
+                {"name": encounter.name, "location": self.player.location, "status": "Vaincu en combat"}
+            ]})
         self.player.history.append(f"[Tour {self.player.turn}] Combat : {result}")
         self.player.history = self.player.history[-60:]
-        self.story_content = f"{self.story_content}\n\n{escape(result)}"
-        self.query_one("#story-view", Static).update(self.story_content)
+        self.story_content = f"{self.story_content}\n\n[bold #edc27a]◆  {escape(result)}[/]"
+        self.query_one("#terminal-history",RichLog).write(Text(result,style="#edc27a"))
+        self._paint_story()
         self.query_one("#story-scroll", VerticalScroll).scroll_end(animate=False)
         self._refresh_hud()
         self._refresh_dialogue_ui()
-        self.query_one("#terminal-input", Input).focus()
+        if self._scene_refresh_pending:
+            self.refresh_scene_async()
+        self.query_one("#terminal-input", Input).disabled = True
+        self.trigger_ai_action(result, aftermath=True, won=duel.phase is Phase.VICTORY)
 
     @work(exclusive=True, group="llm_turn")
-    async def trigger_ai_action(self, prompt_text: str) -> None:
-        story = self.query_one("#story-view", Static)
+    async def trigger_ai_action(self, prompt_text: str, *, aftermath=False, won=False, opening=False) -> None:
         scroll = self.query_one("#story-scroll", VerticalScroll)
         log = self.query_one("#terminal-history", RichLog)
         inp = self.query_one("#terminal-input", Input)
@@ -914,6 +942,7 @@ class GameScreen(Screen):
         inp.disabled = True
         base_content = self.story_content
         current_response = ""
+        node = None
         encounter = None
         recent_combat = next((entry for entry in reversed(self.player.history)
                               if "] Combat : " in entry), "")
@@ -921,35 +950,62 @@ class GameScreen(Screen):
         if recent_combat:
             summary += f"\n{recent_combat}"
 
-        story.update(f"{base_content}\n\n[#88a8e8]_[/#88a8e8]")
+        self._waiting = True
+        inp.border_title = " Le récit se tisse… "
+        live = self.query_one("#live-story",Static)
+        next_paint = 0.0
         scroll.scroll_end(animate=False)
 
         try:
             async for event_type, payload in llm_client.generate_turn_stream(
                 prompt_text,
-                state_summary=summary,
+                state_summary=summary, aftermath=aftermath,
             ):
                 if event_type == "state":
-                    encounter = Encounter.from_payload(payload.get("encounter"))
+                    if aftermath:
+                        if self.player.is_dead:
+                            continue
+                        allowed = {"relations_delta", "world", "scene_tag", "ambiance", "image_prompt"}
+                        if won:
+                            allowed.update(("add_items", "add_spells", "gold_delta"))
+                        payload = {k:v for k,v in payload.items() if k in allowed}
+                        if "gold_delta" in payload and (not isinstance(payload["gold_delta"],int) or payload["gold_delta"]<0):
+                            del payload["gold_delta"]
+                    else:
+                        encounter = Encounter.from_payload(payload.get("encounter"), payload.get("location") or self.player.location)
                     if encounter is not None:
                         payload = dict(payload, hp_delta=0, mana_delta=0, game_over=False)
-                    events, scene_changed = apply_turn_effects(self.player, payload)
+                    before = snapshot(self.player)
+                    events, scene_changed = apply_turn_effects(self.player, payload, advance_turn=not aftermath)
+                    node = self.player.chronicle.record_turn(self.player,before,prompt_text,events,payload,aftermath,opening)
                     self._refresh_hud()
                     self._scene_refresh_pending |= scene_changed
-                    if self._scene_refresh_pending and not self.player.dialogue_with and encounter is None:
+                    if (self._scene_refresh_pending and encounter is None
+                            and (not self.player.dialogue_with or self._shown_location != self.player.location)):
                         self.refresh_scene_async(force_regenerate=False)
                     for ev in events:
                         color = "#d9536f" if ("MORT" in ev or ev.startswith("-")) else "#c4a862"
                         if ev.startswith(("Relation", "Rencontre", "Identité", "Dialogue", "+ Sort")):
                             color = "#a5c4ff"
-                        log.write(f"[bold {color}]:: {ev}[/bold {color}]")
+                        log.write(Text("◆ "+ev,style=color))
                 elif event_type == "token":
+                    if not current_response and payload.lstrip().startswith(("[Erreur","Réponse du MJ illisible")):
+                        self.app.notify(escape(payload.strip()),title="Récit interrompu",severity="error")
+                        self._paint_story()
+                        return
+                    if self._waiting:
+                        self._waiting = False
+                        inp.border_title = " Le récit se dévoile… "
                     current_response += payload
-                    rendered = stylize_dropcap(current_response)
-                    story.update(f"{base_content}\n\n{rendered}[#88a8e8]_[/#88a8e8]")
-                    scroll.scroll_end(animate=False)
+                    if monotonic() >= next_paint:
+                        next_paint = monotonic()+.06
+                        live.update("\n"+narrative(current_response)+"[#e3b764]▏[/]")
+                        scroll.scroll_end(animate=False)
+                        await asyncio.sleep(0)
 
-            final_rendered = stylize_dropcap(current_response)
+            if node is not None:
+                node["details"] = (node["details"]+"\n\n"+current_response).strip()
+            final_rendered = narrative(current_response)
             self.story_content = f"{base_content}\n\n{final_rendered}".strip()
 
             if self.player.is_dead:
@@ -958,20 +1014,20 @@ class GameScreen(Screen):
                     "[dim]Ouvrez le menu (Échap) pour retourner à l'écran titre.[/dim]"
                 )
 
-            story.update(self.story_content)
+            self._paint_story()
             scroll.scroll_end(animate=False)
         finally:
+            live.update("")
+            self._waiting = False
+            inp.border_title = " À toi de jouer "
             inp.disabled = False
             inp.focus()
 
         if encounter is not None and not self.player.is_dead and self.is_current:
-            duel = CryptDuel(hp=self.player.hp, max_hp=self.player.max_hp, mana=self.player.mana,
-                             max_mana=self.player.max_mana, pattern_offset=ENEMIES.index(encounter.kind),
+            duel = CryptDuel.for_encounter(encounter, hp=self.player.hp, max_hp=self.player.max_hp, mana=self.player.mana,
+                             max_mana=self.player.max_mana,
                              inventory=list(self.player.inventory), message=f"{encounter.name} s'avance.")
-            self.app.push_screen(
-                ArenaScreen(encounter, duel),
-                lambda result: self._finish_encounter(encounter, result),
-            )
+            self._open_combat(duel, encounter)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         cmd = event.value.strip()
@@ -981,8 +1037,26 @@ class GameScreen(Screen):
         event.input.value = ""
         low = cmd.lower()
 
+        if low == "combat" or low.startswith("combat "):
+            if low in ("combat", "combat aide", "combat ?"):
+                self.app.notify("combat [normal|élite|boss] [arène] [musique] description\n"
+                                "Arènes : citadelle, crypte, forge, sanctuaire, abime\n"
+                                "Musiques : epic, despair, adrenaline, resurrection, phonky\n"
+                                "Exemple : combat boss forge Dragon de cendre", timeout=12)
+                return
+            encounter = Encounter.from_payload(practice_payload(cmd[7:]))
+            duel = CryptDuel.for_encounter(encounter, hp=self.player.hp, max_hp=self.player.max_hp,
+                                            mana=self.player.mana, max_mana=self.player.max_mana,
+                                            inventory=list(self.player.inventory))
+            self._open_combat(duel, encounter, practice=True)
+            return
+        if low in ("boss", "ange", "ange déchu"):
+            encounter = Encounter(ANGEL_NAME, FALLEN_ANGEL)
+            self._open_combat(CryptDuel.for_encounter(encounter, inventory=list(self.player.inventory)),
+                              encounter, practice=True)
+            return
         if low in ("arene", "arène"):
-            self.app.push_screen(ArenaScreen(duel=CryptDuel(inventory=list(self.player.inventory))))
+            self._open_combat(CryptDuel(inventory=list(self.player.inventory)))
             return
         if low in ("exit", "menu"):
             self.action_open_menu()
@@ -1002,8 +1076,8 @@ class GameScreen(Screen):
         if low in ("carte", "map"):
             self.app.push_screen(MapModal(self.player), self._on_map_selected)
             return
-        if low in ("stats", "perso", "chronique"):
-            self.app.push_screen(CharacterModal(self.player))
+        if low in ("stats", "perso", "chronique", "constellation", "arbre", "livre", "tome"):
+            self.app.push_screen(CharacterModal(self.player,stats=low=="stats"))
             return
         if low in ("regen", "regenerer", "image"):
             self.refresh_scene_async(force_regenerate=True)
@@ -1012,17 +1086,14 @@ class GameScreen(Screen):
         log = self.query_one("#terminal-history", RichLog)
 
         if self.player.is_dead:
-            log.write("[bold #d9536f]> Vous êtes mort. Ouvrez le menu pour recommencer.[/bold #d9536f]")
+            self.app.notify("Ouvre le menu pour recommencer.")
             return
 
-        log.write(f"[bold #88a8e8]>[/bold #88a8e8] {cmd}")
-
-        story = self.query_one("#story-view", Static)
+        log.write(Text("› "+cmd,style="#c9ae82"))
         scroll = self.query_one("#story-scroll", VerticalScroll)
-        prefix = f'"{cmd}"' if self.player.dialogue_with else f"── {cmd} ──"
-        color = "#a5c4ff" if self.player.dialogue_with else "#5a6b94"
-        self.story_content = f"{self.story_content}\n\n[{color}]{prefix}[/{color}]"
-        story.update(self.story_content)
+        line = f"« {cmd} »" if self.player.dialogue_with else cmd
+        self.story_content += f"\n\n[bold #edc27a]›  {escape(line)}[/]"
+        self._paint_story()
         scroll.scroll_end(animate=False)
 
         self.trigger_ai_action(cmd)
@@ -1052,7 +1123,7 @@ class NameInputScreen(Screen):
             _, save_data = memory.create_new_save(name)
             self.app.switch_screen(IntroScreen(save_data=save_data))
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
+    def on_button_pressed(self, event: BaseButton.Pressed) -> None:
         if event.button.id == "btn_cancel":
             self.app.pop_screen()
 
@@ -1075,35 +1146,50 @@ class MainMenuScreen(Screen):
         self._glow_idx = 0
 
     def compose(self) -> ComposeResult:
-        cfg = llm_client.get_llm_config()
-        yield AmbientFogBar(id="ambient-fog")
-        with Vertical(id="main-menu-container"):
-            yield Static(TITLE_ART, id="animated-title", classes="title-text")
-            yield Static(
-                f"[dim]Moteur IA : {cfg['effective_provider'].upper()} ({cfg['model']})[/dim]",
-                id="menu-ai-badge",
-            )
-            yield Button(to_gothic("Nouvelle Partie"), id="btn_new", classes="menu-button")
-            yield Button(to_gothic("Charger une Partie"), id="btn_load", classes="menu-button")
-            yield Button(to_gothic("Configuration IA"), id="btn_ai_cfg", classes="menu-button")
-            yield Button(to_gothic("Quitter"), id="btn_quit", classes="menu-button")
+        with Horizontal(id="home-stage"):
+            yield Pillar(mirror=False)
+            with VerticalScroll(id="home-menu"):
+                yield Static(id="home-seal")
+                yield Static(id="animated-title", markup=False)
+                yield Static("━━━ ◇ ━━━", id="home-crest", markup=False)
+                yield Static(id="menu-ai-badge", markup=False)
+                yield Button("Nouvelle partie", id="btn_new", classes="menu-button")
+                yield Button("Charger une partie", id="btn_load", classes="menu-button")
+                yield Button("Configuration IA", id="btn_ai_cfg", classes="menu-button")
+                yield Button("Quitter", id="btn_quit", classes="menu-button")
+            yield Pillar(mirror=True)
 
     def on_mount(self) -> None:
+        self.on_resize()
+        self._pulse_title()
+        self.on_screen_resume()
         self.query_one("#btn_new").focus()
-        self.set_interval(0.55, self._pulse_title)
+        self.set_interval(.45, self._pulse_title)
+
+    def on_resize(self) -> None:
+        if self.is_mounted:
+            self.set_class(self.size.width < 76, "home-narrow")
+            self.set_class(self.size.height < 31, "home-short")
+            large = self.size.width >= 64 and self.size.height >= 31
+            self.set_class(large, "home-large-title")
+            title = TITLE_ART.strip("\n") if large else to_gothic("Infinitale")
+            self.query_one("#animated-title", Static).update(Text(title, justify="center", no_wrap=True))
 
     def _pulse_title(self) -> None:
+        if not self.is_current:
+            return
         self._glow_idx = (self._glow_idx + 1) % len(GLOW_CYCLE)
-        color = GLOW_CYCLE[self._glow_idx]
-        self.query_one("#animated-title", Static).update(f"[bold {color}]{TITLE_ART}[/bold {color}]")
+        self.query_one("#animated-title", Static).styles.color = GLOW_CYCLE[self._glow_idx]
+        seal = Text("  ◇  \n╶─◆─╴\n  ╵  ", style=GLOW_CYCLE[self._glow_idx], justify="center")
+        self.query_one("#home-seal", Static).update(seal, layout=False)
 
     def on_screen_resume(self) -> None:
         cfg = llm_client.get_llm_config()
         self.query_one("#menu-ai-badge", Static).update(
-            f"[dim]Moteur IA : {cfg['effective_provider'].upper()} ({cfg['model']})[/dim]"
+            Text(f"{cfg['effective_provider'].upper()} · {cfg['model']}")
         )
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
+    def on_button_pressed(self, event: BaseButton.Pressed) -> None:
         if event.button.id == "btn_new":
             self.app.switch_screen(IntroScreen())
         elif event.button.id == "btn_load":

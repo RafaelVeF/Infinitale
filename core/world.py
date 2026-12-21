@@ -1,3 +1,4 @@
+from collections import deque
 import json
 import unicodedata
 from dataclasses import dataclass, field
@@ -30,12 +31,16 @@ class WorldMemory:
                 continue
             place = world.place(label)
             place["description"] = clean(record.get("description"), 180)
-            for field_name in ("paths", "leads"):
+            for field_name in ("paths", "leads", "blocked_paths"):
                 values = record.get(field_name)
                 if isinstance(values, list):
                     place[field_name] = list(dict.fromkeys(
                         text for value in values if (text := clean(value, 80))
                     ))
+            scene = record.get("scene")
+            if isinstance(scene, dict):
+                place["scene"] = {name: clean(scene.get(name), 180)
+                                  for name in ("tag", "ambiance", "prompt", "image")}
         world.apply("", {"npcs": data.get("npcs"), "facts": data.get("facts")}, limit=10000)
         return world
 
@@ -50,6 +55,27 @@ class WorldMemory:
         origin, destination = self.place(previous), self.place(current)
         if key(previous) != key(current) and destination["name"] not in origin["paths"]:
             origin["paths"].append(destination["name"])
+        if origin.get("blocked_paths"):
+            origin["blocked_paths"] = [name for name in origin["blocked_paths"]
+                                       if key(name) != key(destination["name"])]
+
+    def route(self, origin: str, destination: str) -> list[str]:
+        queue = deque([[origin]])
+        visited = {key(origin)}
+        while queue:
+            path = queue.popleft()
+            place = self.places.get(key(path[-1]), {})
+            blocked = {key(name) for name in place.get("blocked_paths", [])}
+            for name in place.get("paths", []):
+                normalized = key(name)
+                if normalized in visited or normalized in blocked:
+                    continue
+                route = [*path, name]
+                if normalized == key(destination):
+                    return route
+                visited.add(normalized)
+                queue.append(route)
+        return []
 
     @staticmethod
     def _records(value: object, limit: int):
@@ -61,6 +87,13 @@ class WorldMemory:
             return
         if location:
             place = self.place(location)
+            blocked = payload.get("blocked_paths")
+            if isinstance(blocked, list):
+                known = {key(name) for name in place["paths"]}
+                place["blocked_paths"] = list(dict.fromkeys(
+                    text for value in blocked[:12]
+                    if (text := clean(value, 45)) and key(text) in known
+                ))
             description = clean(payload.get("place_description"), 180)
             if description and not place["description"]:
                 place["description"] = description
@@ -84,11 +117,11 @@ class WorldMemory:
             label = clean(record.get("key"), 60)
             value = clean(record.get("value"), 180)
             if label and value:
-                self.remember(label, value)
+                self.remember(label, value, clean(record.get("location"), 45) or location)
 
-    def remember(self, label: str, value: str) -> None:
+    def remember(self, label: str, value: str, location: str = "") -> None:
         self.facts.pop(key(label), None)
-        self.facts[key(label)] = {"key": label, "value": value}
+        self.facts[key(label)] = {"key": label, "value": value, "location": location}
 
     def rename_npc(self, previous: str, current: str) -> None:
         if key(previous) == key(current):
@@ -108,11 +141,18 @@ class WorldMemory:
                                     or key(npc["name"]) == key(dialogue_with or "")) else other_npcs
             target.append(npc)
         related = [place for k, place in self.places.items() if k in nearby][:6]
+        facts = list(reversed(self.facts.values()))
+        relevant = [fact for fact in facts if key(fact.get("location", "")) in names][:8]
+        recent = [fact for fact in facts if fact not in relevant][:12 - len(relevant)]
+        def public_place(place: dict, path_limit: int) -> dict:
+            return {**{k: v for k, v in place.items() if k != "scene"},
+                    "paths": place["paths"][-path_limit:]}
+
         snapshot = {
-            "lieu": {**current, "paths": current["paths"][-12:]},
-            "voisinage": [{**place, "paths": place["paths"][-6:]} for place in related],
+            "lieu": public_place(current, 12),
+            "voisinage": [public_place(place, 6) for place in related],
             "autres_lieux_connus": [place["name"] for k, place in self.places.items() if k not in names][-16:],
             "pnj": local_npcs[:6] + other_npcs[:3],
-            "faits": list(self.facts.values())[-12:],
+            "faits": relevant + recent,
         }
         return json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))

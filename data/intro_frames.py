@@ -6,7 +6,7 @@ INTRO_FRAMES = [
         "duration": 3.2,
     },
     {
-        "text": "Les anciens royaumes ont sombré sous la cendre.",
+        "text": "La nuit où les royaumes brûlèrent, une étoile tomba à rebours.",
         "image": "intro_stars.png",
         "ambiance": "stars",
         "camera": "zoom_in",
@@ -14,7 +14,7 @@ INTRO_FRAMES = [
         "duration": 3.8,
     },
     {
-        "text": "De leurs murailles, il ne reste que des ombres et des serments oubliés.",
+        "text": "Au sommet des remparts, la cloche sonna treize fois.",
         "image": "intro_castle.png",
         "ambiance": "storm",
         "camera": "zoom_out",
@@ -22,14 +22,14 @@ INTRO_FRAMES = [
         "duration": 4.2,
     },
     {
-        "text": "Ici, aucun chemin n'est tracé d'avance. Chaque choix laisse une cicatrice.",
+        "text": "Personne ne sut qui tirait la corde. Le clocher était vide.",
         "image": "intro_castle.png",
         "ambiance": "storm",
         "camera": "static",
         "duration": 3.8,
     },
     {
-        "text": "Ton aventure n'appartient qu'à toi...",
+        "text": "Dans la cendre, une silhouette s’arrêta devant toi.",
         "image": "intro_figure.png",
         "ambiance": "fog",
         "camera": "zoom_in",
@@ -38,7 +38,7 @@ INTRO_FRAMES = [
         "duration": 3.8,
     },
     {
-        "text": "Mais d'ailleurs... dans ce noir, te rappelles-tu seulement de ton nom ?",
+        "text": "« J’ai oublié tous leurs visages. Dis-moi… quel est ton nom ? »",
         "image": "intro_door.png",
         "ambiance": "dust",
         "camera": "zoom_in",
@@ -47,7 +47,7 @@ INTRO_FRAMES = [
         "duration": 1.0,
     },
     {
-        "text": "{name}... Oui, je vois. Ça me revient maintenant.",
+        "text": "« {name}… Alors il en reste un. »",
         "image": "intro_door.png",
         "ambiance": "dust",
         "camera": "static",
@@ -55,7 +55,7 @@ INTRO_FRAMES = [
         "duration": 3.2,
     },
     {
-        "text": "Une odeur de pierre humide. Une bougie qui vacille. Ouvre les yeux, {name}.",
+        "text": "Une goutte froide sur ta joue. La pierre sous tes doigts. Ouvre les yeux, {name}.",
         "image": "intro_cave.png",
         "ambiance": "fire",
         "camera": "zoom_out",

@@ -20,7 +20,7 @@ from textual.widgets import RichLog, Static
 
 from ai.llm_client import assess_combat_item
 from ai.combat_portraits import load_enemy_portrait
-from core.combat import Action, CryptDuel, Encounter, GRID_SIZE, ItemImpact, Phase
+from core.combat import Action, CryptDuel, Encounter, GRID_SIZE, GroundAttack, ItemImpact, Phase
 from core.engine import to_gothic
 
 
@@ -37,7 +37,7 @@ BRAILLE_DOTS = np.array([[1, 8], [2, 16], [4, 32], [64, 128]], dtype=np.uint8)
 
 
 def render_braille(image: Image.Image, width: int, height: int, portrait: tuple[Text, ...] = ()) -> Text:
-    scaled = image.resize((width * 2, height * 4), Image.Resampling.LANCZOS)
+    scaled = image.resize((width * 2, height * 4), Image.Resampling.BILINEAR)
     pixels = np.asarray(scaled).reshape(height, 4, width, 2, 3)
     visible = pixels.max(axis=-1) >= 70
     codes = (visible * BRAILLE_DOTS[:, None, :]).sum(axis=(1, 3))
@@ -143,6 +143,59 @@ def die_panel(face: int, allied: bool, settled: bool, elapsed: float, columns: i
 def project(column: float, row: float) -> tuple[int, int]:
     depth = row / (5 - row)
     return round(180 + (column - 1.5) * (48 + 32 * depth)), round(52 + 90 * depth)
+
+
+def draw_ground_attack(draw: ImageDraw.ImageDraw, attack: GroundAttack,
+                       progress: float, *, armed: bool = False) -> None:
+    if attack.kind == "scythe":
+        reach, angle, spread = attack.sector(progress)
+        angles = [angle - spread + 2 * spread * i / 12 for i in range(13)]
+        outline = [project(max(0, min(3, attack.x + cos(a)*distance)),
+                           max(0, min(3, attack.y + sin(a)*distance)))
+                   for distance, arc in ((reach + attack.radius, angles),
+                                         (max(0, reach - attack.radius), reversed(angles)))
+                   for a in arc]
+        draw.polygon(outline, fill=(215,68,33,160) if attack.active_at(progress) else None,
+                     outline="#e84f5b", width=2)
+        return
+    active = armed or attack.starts <= progress <= attack.ends
+    if progress > attack.ends and not armed:
+        return
+    x, y = attack.x, attack.y
+    radius = attack.radius
+    edge = "#ff8861" if active else "#bb6243"
+    if attack.kind == "beam":
+        points = ([(x - radius, 0), (x + radius, 0), (x + radius, 3), (x - radius, 3)]
+                  if attack.vertical else
+                  [(0, y - radius), (3, y - radius), (3, y + radius), (0, y + radius)])
+        outline = [project(max(0, min(3, px)), max(0, min(3, py))) for px, py in points]
+        if active:
+            draw.polygon(outline, fill=(225, 75, 35, 205))
+            axis = [project(x, 0), project(x, 3)] if attack.vertical else [project(0, y), project(3, y)]
+            draw.line(axis, fill="#ffe5ae", width=4)
+        draw.line(outline + outline[:1], fill=edge, width=2)
+        return
+    if attack.kind == "trap":
+        outline = [project(x + dx * radius, y + dy * radius)
+                   for dx, dy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        draw.polygon(outline, fill=(96, 37, 27, 180) if active else None, outline=edge, width=2)
+        for offset in (-.20, 0, .20):
+            px, py = project(x + offset, y)
+            draw.polygon([(px - 3, py + 2), (px, py - (11 if active else 4)), (px + 3, py + 2)],
+                         fill="#ffc496" if active else edge)
+        return
+    outline = [project(x + cos(i * pi / 8) * radius, y + sin(i * pi / 8) * radius)
+               for i in range(16)]
+    draw.line(outline + outline[:1], fill=edge, width=2)
+    if active:
+        draw.polygon(outline, fill=(206, 61, 25, 150))
+        px, py = project(x, y)
+        spread = max(4, round(radius * 28))
+        height = 13 + spread + int(4 * sin(progress * 46 + x))
+        draw.polygon([(px - spread, py), (px - spread // 2, py - height // 2),
+                      (px, py - height), (px + spread // 2, py - height // 2),
+                      (px + spread, py)], fill="#fb714c", outline="#ffcb78")
+        draw.line([(px, py - 1), (px + 1, py - height // 2)], fill="#fff1b1", width=3)
 
 
 def tile_corners(column: int, row: int) -> list[tuple[int, int]]:
@@ -295,10 +348,10 @@ class ArenaScreen(ModalScreen[CryptDuel]):
     """
 
     BINDINGS = [
-        Binding("up,z,w", "step(0,-1)", "Haut", show=False),
-        Binding("down,s", "step(0,1)", "Bas", show=False),
-        Binding("left,q,a", "step(-1,0)", "Gauche", show=False),
-        Binding("right,d", "step(1,0)", "Droite", show=False),
+        Binding("up,z,w", "step(0,-1)", "Haut", show=False, priority=True),
+        Binding("down,s", "step(0,1)", "Bas", show=False, priority=True),
+        Binding("left,q,a", "step(-1,0)", "Gauche", show=False, priority=True),
+        Binding("right,d", "step(1,0)", "Droite", show=False, priority=True),
         Binding("1", "pick(0)", "Attaque", show=False),
         Binding("2", "pick(1)", "Sort", show=False),
         Binding("3", "pick(2)", "Objet", show=False),
@@ -306,6 +359,7 @@ class ArenaScreen(ModalScreen[CryptDuel]):
         Binding("tab", "next_action", "Action suivante", show=False, priority=True),
         Binding("enter", "confirm", "Valider", show=False),
         Binding("r", "retry", "Rejouer", show=False),
+        Binding("space", "dash", "Ruée", show=False, priority=True),
         Binding("escape", "leave", "Retour", show=False, priority=True),
     ]
 
@@ -328,6 +382,12 @@ class ArenaScreen(ModalScreen[CryptDuel]):
         self.selection = 0
         self.cast_started = 0.0
         self.roll_started = 0.0
+        self.wave_started = 0.0
+        self.motion_until = 0.0
+        self.motion_speed = 0.0
+        self.wave_simulated_at = 0.0
+        self.motion_direction = (0, -1)
+        self.last_direction = (0, -1)
         self.item_menu = False
         self.item_selection = 0
         self.assessing_item = False
@@ -349,7 +409,7 @@ class ArenaScreen(ModalScreen[CryptDuel]):
         if self.encounter.description:
             self.fetch_portrait()
         self.refresh_battle()
-        self.set_interval(0.05, self.animate_scene)
+        self.set_interval(1 / 30, self.animate_scene)
 
     @work(exclusive=True, group="enemy_portrait")
     async def fetch_portrait(self) -> None:
@@ -381,8 +441,55 @@ class ArenaScreen(ModalScreen[CryptDuel]):
             self.item_selection = (self.item_selection + delta_column + delta_row) % len(self.duel.inventory)
             self.refresh_battle()
             return
-        if not self.assessing_item and self.intro_frame >= 9 and self.duel.move(delta_column, delta_row):
-            self.draw_arena()
+        if self.intro_frame < 9 or self.assessing_item:
+            return
+        direction = (delta_column, delta_row)
+        if self.duel.phase is Phase.DODGE:
+            now = monotonic()
+            self.advance_wave_clock(now)
+            self.last_direction = direction
+            if self.motion_speed <= 10 or now >= self.motion_until:
+                self.motion_direction = direction
+                self.motion_speed = 7.2
+                self.motion_until = now + .13
+        else:
+            previous_hp = self.duel.hp
+            if self.duel.move(*direction):
+                self.last_direction = direction
+                if self.duel.hp != previous_hp:
+                    self.refresh_battle()
+                else:
+                    self.draw_arena()
+
+    def action_dash(self) -> None:
+        if self.duel.phase is not Phase.DODGE or not self.duel.dash_available:
+            return
+        now = monotonic()
+        self.advance_wave_clock(now)
+        self.duel.dash_available = False
+        self.motion_direction = self.last_direction
+        self.motion_speed = 12.5
+        self.motion_until = now + .13
+
+    def reset_wave_clock(self) -> None:
+        self.wave_started = self.wave_simulated_at = monotonic()
+        self.motion_until = self.wave_started
+        self.motion_speed = 0
+
+    def advance_wave_clock(self, now: float | None = None) -> None:
+        duration = self.duel.incoming[0].delay
+        end = min(self.wave_started + duration, monotonic() if now is None else now)
+        active_until = min(end, self.motion_until)
+        while self.wave_simulated_at < active_until:
+            tick = min(active_until, self.wave_simulated_at + 1 / 120)
+            distance = (tick - self.wave_simulated_at) * self.motion_speed
+            self.duel.move_free(*self.motion_direction, distance)
+            self.duel.advance_projectiles((tick - self.wave_started) / duration,
+                                          protected=self.motion_speed > 10)
+            self.wave_simulated_at = tick
+        if end > self.wave_simulated_at:
+            self.duel.advance_projectiles((end - self.wave_started) / duration)
+            self.wave_simulated_at = end
 
     def action_next_action(self) -> None:
         if self.item_menu:
@@ -457,6 +564,7 @@ class ArenaScreen(ModalScreen[CryptDuel]):
 
     def finish_enemy_roll(self) -> None:
         self.duel.begin_wave()
+        self.reset_wave_clock()
         self.refresh_battle()
         self.set_timer(self.duel.incoming[0].delay, self.resolve_attack)
 
@@ -468,12 +576,15 @@ class ArenaScreen(ModalScreen[CryptDuel]):
             self.refresh_battle()
 
     def resolve_attack(self) -> None:
+        self.advance_wave_clock(self.wave_started + self.duel.incoming[0].delay)
         self.duel.impact()
         self.refresh_battle()
-        self.set_timer(0.22 if self.duel.enemy_roll == 20 else 0.35, self.finish_attack)
+        self.set_timer(0.43, self.finish_attack)
 
     def finish_attack(self) -> None:
         self.duel.finish_enemy_turn()
+        if self.duel.phase is Phase.DODGE:
+            self.reset_wave_clock()
         self.refresh_battle()
         if self.duel.phase is Phase.DODGE:
             self.set_timer(self.duel.incoming[0].delay, self.resolve_attack)
@@ -494,7 +605,7 @@ class ArenaScreen(ModalScreen[CryptDuel]):
         for label, value, maximum, color in (
             ("VIE", duel.hp, duel.max_hp, "#ff6d86"),
             ("MANA", duel.mana, duel.max_mana, "#86aaff"),
-            ("ENNEMI", duel.enemy_hp, 36, "#efae58"),
+            ("ENNEMI", duel.enemy_hp, duel.max_enemy_hp, "#efae58"),
         ):
             width = 8 if compact else 12
             filled = min(width, round(width * value / max(1, maximum)))
@@ -555,11 +666,15 @@ class ArenaScreen(ModalScreen[CryptDuel]):
         self.draw_arena()
 
     def animate_scene(self) -> None:
+        if self.duel.phase is Phase.DODGE:
+            self.advance_wave_clock()
+            self.draw_arena()
+            return
         if self.duel.phase in (Phase.PLAYER_ROLL, Phase.ENEMY_ROLL):
             self.draw_arena()
             return
         self._scene_tick += 1
-        if self._scene_tick % 3:
+        if self._scene_tick % 4:
             return
         self.frame += 1
         if self.intro_frame < 9:
@@ -635,14 +750,74 @@ class ArenaScreen(ModalScreen[CryptDuel]):
                     draw.line([(x - 6, y - 6), (x + 6, y + 6)], fill="#e84f5b", width=3)
                     draw.line([(x - 6, y + 6), (x + 6, y - 6)], fill="#e84f5b", width=3)
 
+        for trap in self.duel.traps:
+            draw_ground_attack(draw, trap, self.duel.wave_progress, armed=True)
+        for attack in self.duel.ground_attacks:
+            if self.duel.phase is not Phase.IMPACT or attack.kind != "trap":
+                draw_ground_attack(draw, attack, self.duel.wave_progress)
+        for wall in self.duel.barriers:
+            footprint = [project(px, py) for px, py in (
+                (wall.left, wall.top), (wall.right, wall.top),
+                (wall.right, wall.bottom), (wall.left, wall.bottom),
+            )]
+            crest = [(px, py - 14) for px, py in footprint]
+            draw.polygon(footprint, fill="#352a25", outline="#cfaa7b")
+            draw.polygon([footprint[3], footprint[2], crest[2], crest[3]],
+                         fill="#63564f", outline="#d1af88", width=2)
+            draw.polygon([footprint[1], footprint[2], crest[2], crest[1]],
+                         fill="#473f3c", outline="#a48b72")
+            draw.polygon(crest, fill="#807069", outline="#e5c597", width=2)
+
+        for shot in self.duel.projectiles:
+            progress = self.duel.wave_progress
+            if progress > shot.launch + shot.duration:
+                continue
+            if progress < shot.launch:
+                sx, sy = shot.start
+                px, py = project(min(2.94, max(.06, sx)), min(2.94, max(.06, sy)))
+                draw.ellipse((px - 4, py - 4, px + 4, py + 4), outline="#ed9364", width=2)
+                continue
+            sx, sy = shot.point(progress)
+            if not (0 <= sx <= 3 and 0 <= sy <= 3):
+                continue
+            px, py = project(sx, sy)
+            tail = project(*shot.point(max(shot.launch, progress - .072)))
+            if shot.kind == "arrows":
+                draw.line([tail, (px, py)], fill="#fbad6d", width=3)
+                draw.ellipse((px - 3, py - 3, px + 3, py + 3), fill=IVORY)
+            elif shot.kind == "ricochet":
+                draw.line([tail, (px, py)], fill="#fbad6d", width=4)
+                draw.polygon([(px, py - 5), (px + 5, py), (px, py + 5), (px - 5, py)],
+                             fill="#fff1bc", outline="#e6774b")
+            elif shot.kind == "spiral":
+                draw.line([tail, (px, py)], fill="#ca6947", width=3)
+                draw.ellipse((px - 4, py - 4, px + 4, py + 4), fill="#ffb766", outline="#fff1c1")
+            elif shot.kind == "orbs":
+                draw.ellipse((px - 7, py - 6, px + 7, py + 6), outline="#eb676d", width=3)
+                draw.ellipse((px - 3, py - 3, px + 3, py + 3), fill="#ffbf90")
+            else:
+                draw.line([tail, (px, py)], fill="#ce5a62", width=4)
+                draw.arc((px - 10, py - 7, px + 10, py + 7), 15, 310, fill=IVORY, width=3)
+
         column, row = self.duel.position
-        draw.line(tile_corners(column, row) + [project(column, row)],
-                  fill="#dfad66", width=3)
-        x, y = project(column + 0.5, row + 0.5)
-        draw.ellipse((x - 10, y - 4, x + 10, y + 4), fill="#17100a", outline="#eab673", width=2)
-        draw.polygon([(x - 8, y), (x - 4, y - 13), (x + 4, y - 13), (x + 8, y)],
-                     fill="#211915", outline="#ffcf88", width=2)
-        draw.ellipse((x - 4, y - 19, x + 4, y - 11), fill="#ffcf88")
+        x, y = project(*self.duel.point)
+        if self.duel.phase in (Phase.DODGE, Phase.IMPACT):
+            dashing = self.duel.phase is Phase.DODGE and self.motion_speed > 10 and monotonic() < self.motion_until
+            rim = "#fff6d5" if dashing else "#ff6767" if self.duel.projectile_hits or self.duel.ground_damage else "#ffcf88"
+            if dashing:
+                dx, dy = self.motion_direction
+                trail = project(max(0, min(3, self.duel.point[0] - dx * .28)),
+                                max(0, min(3, self.duel.point[1] - dy * .28)))
+                draw.line([trail, (x, y)], fill="#ffcf88", width=4)
+            draw.polygon([(x, y - 10), (x + 9, y - 4), (x, y + 3), (x - 9, y - 4)],
+                         fill="#382413", outline=rim, width=3)
+            draw.point((x, y - 4), fill=IVORY)
+        else:
+            draw.line(tile_corners(column, row) + [project(column, row)], fill="#dfad66", width=3)
+            draw.ellipse((x - 10, y - 4, x + 10, y + 4), fill="#17100a", outline="#eab673", width=2)
+            draw.polygon([(x - 8, y), (x - 4, y - 13), (x + 4, y - 13), (x + 8, y)],
+                         fill="#211915", outline="#ffcf88", width=2)
+            draw.ellipse((x - 4, y - 19, x + 4, y - 11), fill="#ffcf88")
 
         if self.duel.phase is Phase.CAST:
             progress = min(1.0, (monotonic() - self.cast_started) / CAST_SECONDS)

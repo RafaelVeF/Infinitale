@@ -5,7 +5,8 @@ import json
 import re
 from typing import Any
 
-from core.world import WorldMemory, clean, key
+from core.chronicle import Chronicle
+from core.world import WorldMemory, clean, key as world_key
 
 GOLD_ITEM_RE = re.compile(r"^\d*\s*pi[èe]ces?\s+d['’]or$\vert{}^or$", re.IGNORECASE)
 VALID_AMBIANCES = ("fire", "fog", "rain", "storm", "embers", "dust", "stars", "none")
@@ -98,6 +99,53 @@ class PlayerState:
     dialogue_with: str | None = None
     is_dead: bool = False
     world: WorldMemory = field(default_factory=WorldMemory)
+    item_details: dict[str, str] = field(default_factory=dict)
+    dropped_items: dict[str, list[str]] = field(default_factory=dict)
+
+    chronicle: Chronicle = field(default_factory=Chronicle)
+
+    def ensure_scene_prompt(self) -> None:
+        if self.image_prompt.strip():
+            return
+        place = self.world.place(self.location)
+        details = place.get("description") or ", ".join(place.get("leads",[])[:2])
+        self.image_prompt = f"Medieval dark fantasy landscape, {self.location}. {details}".strip()[:180]
+
+    def remember_scene(self, image: str = "") -> None:
+        place = self.world.place(self.location)
+        saved = place.get("scene", {})
+        scene = {"tag": self.scene_tag, "ambiance": self.ambiance, "prompt": self.image_prompt}
+        same = all(saved.get(name) == value for name, value in scene.items())
+        place["scene"] = {**scene, "image": image or (saved.get("image", "") if same else "")}
+
+    def fast_travel(self, destination: str) -> list[str]:
+        if self.is_dead or self.dialogue_with:
+            return []
+        route = self.world.route(self.location, destination)
+        known = {world_key(name) for name in self.visited_locations}
+        if not route or any(world_key(name) not in known for name in route):
+            return []
+        self.remember_scene()
+        self.location = route[-1]
+        scene = self.world.place(self.location).get("scene", {})
+        self.scene_tag = scene.get("tag") or "unknown"
+        self.ambiance = scene.get("ambiance") or "none"
+        self.image_prompt = scene.get("prompt") or ""
+        self.turn += 1
+        self.history = [*self.history, f"[Tour {self.turn}] Voyage rapide : {' → '.join(route)}"][-60:]
+        self.chronicle.totals.update(fast=1,journeys=len(route)-1)
+        self.chronicle.append(self.turn,"Voyage","Voyage rapide",self.location," → ".join(route))
+        return route
+
+    def drop_item(self, item: str) -> bool:
+        index = next((i for i, name in enumerate(self.inventory) if world_key(name) == world_key(item)), None)
+        if index is None:
+            return False
+        self.dropped_items.setdefault(self.location, []).append(self.inventory.pop(index))
+        self.chronicle.totals.update(dropped=1,removed=1)
+        self.chronicle.append(self.turn,"Sac","Objet posé · "+item,self.location)
+        self.history = [*self.history, f"[Tour {self.turn}] Objet posé : {item} ({self.location})"][-60:]
+        return True
 
     def to_dict(self) -> dict[str, Any]:
         """Sérialise l'état du joueur pour la sauvegarde."""
@@ -115,12 +163,15 @@ class PlayerState:
             "spells": list(self.spells),
             "relations": {k: dict(v) for k, v in self.relations.items()},
             "history": list(self.history),
+            "chronicle": self.chronicle.save(),
             "scene_tag": self.scene_tag,
             "ambiance": self.ambiance,
             "image_prompt": self.image_prompt,
             "dialogue_with": self.dialogue_with,
             "is_dead": self.is_dead,
             "world": self.world.to_dict(),
+            "item_details": dict(self.item_details),
+            "dropped_items": {place: list(items) for place, items in self.dropped_items.items()},
         }
 
     @classmethod
@@ -171,6 +222,14 @@ class PlayerState:
         if ambiance not in VALID_AMBIANCES:
             ambiance = "fire"
 
+        raw_details = data.get("item_details")
+        details = {world_key(name): clean(value, 220) for name, value in raw_details.items()
+                   if isinstance(name, str) and isinstance(value, str)} if isinstance(raw_details, dict) else {}
+        raw_drops = data.get("dropped_items")
+        drops = {place: [item for item in items if isinstance(item, str) and item.strip()]
+                 for place, items in raw_drops.items()
+                 if isinstance(place, str) and isinstance(items, list)} if isinstance(raw_drops, dict) else {}
+
         return cls(
             name=str(data.get("name", "Héros")),
             hp=hp,
@@ -182,10 +241,13 @@ class PlayerState:
             location=location,
             visited_locations=visited,
             world=WorldMemory.from_dict(data.get("world"), [*visited, location]),
+            item_details=details,
+            dropped_items=drops,
             inventory=inventory,
             spells=spells,
             relations=relations,
             history=history,
+            chronicle=Chronicle.load(data.get('chronicle'),history),
             scene_tag=str(data.get("scene_tag", "cave")),
             ambiance=ambiance,
             image_prompt=str(
@@ -239,7 +301,8 @@ class PlayerState:
             f"[ÉTAT ACTUEL : Tour={self.turn}, PV={self.hp}/{self.max_hp}, Mana={self.mana}/{self.max_mana}, "
             f"Or={self.gold}, Lieu={self.location}, Dialogue={dlg_text}, "
             f"Sorts=[{spell_text}], Inventaire=[{inv_text}], Relations=[{rel_text}]]\n"
-            f"MÉMOIRE DU MONDE : {self.world.context(self.location, self.dialogue_with)}"
+            f"MÉMOIRE DU MONDE : {self.world.context(self.location, self.dialogue_with)}\n"
+            f"Objets posés ici : {json.dumps(self.dropped_items.get(self.location, []), ensure_ascii=False)}"
         )
 
 
@@ -263,14 +326,15 @@ def parse_state_header(raw_header: str) -> dict[str, Any]:
         return {}
 
 
-def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> tuple[list[str], bool]:
+def apply_turn_effects(state: PlayerState, effects: dict[str, Any], *, advance_turn: bool = True) -> tuple[list[str], bool]:
     """
     Applique les effets d'un tour à PlayerState.
     Retourne (liste des notifications, scene_changed: bool).
     """
     events: list[str] = []
     scene_changed = False
-    state.turn += 1
+    if advance_turn:
+        state.turn += 1
 
     if not effects:
         return events, False
@@ -306,18 +370,31 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> tuple[lis
             events.append(f"{actual_g:+d} Or")
 
     # 4. Changement de lieu + mise à jour de la carte
+    previous_location = state.location
     new_location = effects.get("location")
     if isinstance(new_location, str) and new_location.strip():
         clean_loc = clean(new_location, 45)
-        known = next((name for name in state.visited_locations if key(name) == key(clean_loc)), clean_loc)
-        if key(known) != key(state.location):
+        known = next((name for name in state.visited_locations if world_key(name) == world_key(clean_loc)), clean_loc)
+        if world_key(known) != world_key(state.location):
+            state.remember_scene()
             state.world.travel(state.location, known)
+            remembered = state.world.place(known).get("scene", {})
+            state.scene_tag = remembered.get("tag") or "unknown"
+            state.ambiance = remembered.get("ambiance") or "none"
+            state.image_prompt = remembered.get("prompt") or ""
             clean_loc = known
             state.location = clean_loc
             scene_changed = True
             events.append(f"Lieu : {state.location}")
             if not any(v.lower() == clean_loc.lower() for v in state.visited_locations):
                 state.visited_locations.append(clean_loc)
+
+    # Keep the original illustration when returning to a mapped place or talking.
+    moved = state.location != previous_location
+    keep_scene = (moved and bool(state.world.place(state.location).get("scene",{}).get("image"))) or (
+        not moved and bool(state.dialogue_with or effects.get("dialogue_with")))
+    if keep_scene:
+        effects = {k:v for k,v in effects.items() if k not in ("image_prompt","scene_tag","ambiance")}
 
     # 5. Tag visuel, ambiance et prompt d'image
     scene_tag = effects.get("scene_tag")
@@ -342,7 +419,7 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> tuple[lis
             scene_changed = True
 
     # 6. Phase de dialogue active
-    if "dialogue_with" in effects:
+    if "dialogue_with" in effects or state.location != previous_location:
         raw_dlg = effects.get("dialogue_with")
         new_dlg = str(raw_dlg).strip()[:35] if isinstance(raw_dlg, str) and raw_dlg.strip() else None
         if new_dlg != state.dialogue_with:
@@ -363,31 +440,37 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> tuple[lis
                 existing_sp.add(name.lower())
                 events.append(f"+ Sort : {name}")
 
-    # 8. Ajout d'objets
+    # Each entry transfers a single unit.
+    for field_name, source, destination, label in (
+        ("remove_items", state.inventory, None, "- Objet"),
+        ("take_dropped", state.dropped_items.get(state.location, []), state.inventory, "+ Objet repris"),
+    ):
+        requested = effects.get(field_name)
+        if isinstance(requested, list):
+            for value in requested[:20]:
+                name = world_key(clean(value, 100))
+                index = next((i for i, item in enumerate(source) if world_key(item) == name), None)
+                if index is None:
+                    continue
+                actual = source.pop(index)
+                if destination is not None:
+                    destination.append(actual)
+                events.append(f"{label} : {actual}")
+
     add_items = effects.get("add_items")
     if isinstance(add_items, list):
-        existing_lower = {i.lower() for i in state.inventory}
-        for item in add_items:
-            name = str(item).strip()
-            if not name or GOLD_ITEM_RE.match(name):
-                continue
-            if name.lower() not in existing_lower:
-                state.inventory.append(name)
-                existing_lower.add(name.lower())
-                events.append(f"+ Objet : {name}")
-
-    # 9. Retrait d'objets
-    remove_items = effects.get("remove_items")
-    if isinstance(remove_items, list):
-        to_remove = {str(i).strip().lower() for i in remove_items if str(i).strip()}
-        if to_remove:
-            kept: list[str] = []
-            for inv_item in state.inventory:
-                if inv_item.lower() in to_remove:
-                    events.append(f"- Objet : {inv_item}")
-                else:
-                    kept.append(inv_item)
-            state.inventory = kept
+        for value in add_items[:20]:
+            item = clean(value, 100)
+            if item and not GOLD_ITEM_RE.match(item):
+                state.inventory.append(item)
+                events.append(f"+ Objet : {item}")
+    details = effects.get("item_details")
+    if isinstance(details, dict):
+        owned = {world_key(item) for item in state.inventory}
+        for name, description in details.items():
+            value = clean(description, 220)
+            if value and world_key(name) in owned:
+                state.item_details[world_key(name)] = value
 
     # 10. Relations PNJ / Créatures (avec renommage automatique)
     rel_deltas = effects.get("relations_delta")
@@ -427,6 +510,10 @@ def apply_turn_effects(state: PlayerState, effects: dict[str, Any]) -> tuple[lis
                 events.append(f"Rencontre : {key} ({label})")
 
     state.world.apply(state.location, effects.get("world"))
+    if state.location != previous_location or not state.image_prompt.strip():
+        state.ensure_scene_prompt()
+        scene_changed = True
+    state.remember_scene()
 
     # 11. Mort du personnage
     if state.hp <= 0 or bool(effects.get("game_over", False)):

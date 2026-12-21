@@ -63,7 +63,7 @@ def _apply_fog(base: np.ndarray, t: float, xx: np.ndarray, yy: np.ndarray) -> np
     vertical_weight = np.clip((yy - 0.25) / 0.75, 0.0, 1.0)
     fog_alpha = (0.55 * layer1 + 0.45 * layer2) * vertical_weight * 0.28
 
-    fog_color = np.array([74.0, 96.0, 148.0], dtype=np.float32)
+    fog_color = np.array([116.0, 102.0, 92.0], dtype=np.float32)
     frame = frame * (1.0 - fog_alpha[:, :, None]) + fog_color * fog_alpha[:, :, None]
     return np.clip(frame, 0, 255).astype(np.uint8)
 
@@ -140,13 +140,14 @@ def precompute_scene_frames(
     base_arr: np.ndarray,
     ambiance: str = "dust",
     num_frames: int = 24,
-) -> list[Pixels]:
+    render=array_to_pixels,
+) -> list:
     """
     Précalcule une boucle complète de `num_frames` objets Pixels pour un affichage
     zéro-latence dans Textual.
     """
     if ambiance == "none" or num_frames <= 1:
-        return [array_to_pixels(base_arr)]
+        return [render(base_arr)]
 
     h, w, _ = base_arr.shape
     rng = np.random.default_rng(seed=(h * 131 + w * 17 + len(ambiance)))
@@ -157,7 +158,7 @@ def precompute_scene_frames(
     lum = (0.299 * r + 0.587 * base_arr[:, :, 1] + 0.114 * b) / 255.0
 
     # Pour fire : on cible les zones chaudes, ou à défaut les pixels les plus lumineux
-    warm_mask = (r > b + 24.0) & (lum > 0.20)
+    warm_mask = (r > b + 78.0) & (lum > 0.52)
     if not np.any(warm_mask):
         threshold = float(np.percentile(lum, 88))
         warm_mask = lum >= max(0.35, threshold)
@@ -193,7 +194,7 @@ def precompute_scene_frames(
     else:
         stars = np.empty((0, 3))
 
-    frames: list[Pixels] = []
+    frames: list = []
     for idx in range(num_frames):
         t = idx / float(num_frames)
         if ambiance == "fire":
@@ -207,12 +208,12 @@ def precompute_scene_frames(
         elif ambiance == "embers":
             arr = _apply_particles(base_arr, t, particles, color=(248.0, 152.0, 48.0), rise=True)
         elif ambiance == "dust":
-            arr = _apply_particles(base_arr, t, particles, color=(150.0, 180.0, 232.0), rise=False)
+            arr = _apply_particles(base_arr, t, particles, color=(216.0, 184.0, 125.0), rise=False)
         elif ambiance == "stars":
             arr = _apply_stars(base_arr, t, stars)
         else:
             arr = base_arr
-        frames.append(array_to_pixels(arr))
+        frames.append(render(arr))
 
     return frames
 
@@ -221,31 +222,18 @@ def build_transition_frames(
     old_arr: np.ndarray,
     new_arr: np.ndarray,
     steps: int = 6,
-) -> list[Pixels]:
-    """Génère une transition courte en fondu tramé Bayer entre deux scènes."""
+    render=array_to_pixels,
+) -> list:
+    """Crossfade with a smooth start and end, preserving the original palettes."""
     if old_arr.shape != new_arr.shape:
-        return [array_to_pixels(new_arr)]
-
-    h, w, _ = new_arr.shape
-    bayer = (
-        np.tile(
-            np.array([
-                [0, 8, 2, 10],
-                [12, 4, 14, 6],
-                [3, 11, 1, 9],
-                [15, 7, 13, 5],
-            ], dtype=np.float32) / 16.0,
-            ((h + 3) // 4, (w + 3) // 4),
-        )[:h, :w]
-    )
-
-    frames: list[Pixels] = []
-    for step in range(1, steps + 1):
-        threshold = step / float(steps + 1)
-        mask = bayer < threshold
-        blended = np.where(mask[:, :, None], new_arr, old_arr)
-        frames.append(array_to_pixels(blended))
+        return [render(new_arr)]
+    frames = []
+    for step in range(1,steps+1):
+        t = step/(steps+1)
+        weight = t*t*(3-2*t)
+        frames.append(render((1-weight)*old_arr + weight*new_arr))
     return frames
+
 
 def build_fade_frames(arr: np.ndarray, fade_in: bool = True, steps: int = 8) -> list[Pixels]:
     """Génère un fondu progressif depuis le noir (fade_in=True) ou vers le noir."""
@@ -282,7 +270,9 @@ def precompute_cinematic_frames(
         zoom_arrs: list[np.ndarray] = []
         for idx in range(num_frames):
             t = idx / max(1.0, float(num_frames - 1))
-            zoom = (1.0 + 0.18 * t) if camera == "zoom_in" else (1.18 - 0.18 * t)
+            # A slow breathing motion keeps long shots seamless during name entry.
+            t = (1-np.cos(2*np.pi*idx/num_frames))*.5
+            zoom = (1.0 + .11*t) if camera == "zoom_in" else (1.11 - .11*t)
             cw = max(16, int(sw / zoom))
             ch = max(16, int(sh / zoom))
             left = (sw - cw) // 2
@@ -302,6 +292,11 @@ def precompute_cinematic_frames(
         rng.choice([1, 2], size=max(14, w // 4)),
     ])
 
+    sparks = np.column_stack([rng.uniform(0,w,26),rng.uniform(0,h,26),
+                              rng.uniform(1,5,26),rng.uniform(0,6.28,26),np.ones(26)])
+    stars = np.column_stack([rng.integers(0,w,44),rng.integers(0,max(1,h//2),44),
+                             rng.uniform(0,6.28,44)])
+    vignette = np.clip(1.09-.98*((xx-.5)**2+(yy-.49)**2),.53,1)[:,:,None]
     for idx, arr in enumerate(zoom_arrs):
         t = idx / float(num_frames)
         if ambiance == "storm":
@@ -312,10 +307,21 @@ def precompute_cinematic_frames(
             out = _apply_fog(arr, t, xx, yy)
         elif ambiance == "fire":
             r, b = arr[:, :, 0].astype(np.float32), arr[:, :, 2].astype(np.float32)
-            warm = (r > b + 24.0) & (r > 70.0)
+            warm = (r > b + 78.0) & (r > 160.0)
             out = _apply_fire(arr, t, warm)
         else:
             out = arr
+        if ambiance == "stars":
+            out = _apply_stars(out,t,stars)
+            if .26 < t < .55:
+                u = (t-.26)/.29
+                for j in range(10):
+                    x,y = int(w*(.76-.38*u)+j),int(h*(.07+.28*u)-j*.32)
+                    if 0<=x<w and 0<=y<h:
+                        out[y,x] = np.maximum(out[y,x],np.array([255,220,155])*(1-j/10))
+        elif ambiance in ("dust","fire","fog"):
+            out = _apply_particles(out,t,sparks,(255,172,78) if ambiance=="fire" else (225,199,147))
+        out = np.clip(out*vignette,0,255).astype(np.uint8)
         frames.append(array_to_pixels(out))
 
     return zoom_arrs[0], frames

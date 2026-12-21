@@ -1,56 +1,17 @@
-"""
-ui/image_renderer.py
-Pipeline : Image -> Pixelisation -> Tramage ordonné Bayer 4x4 -> Double palette Dark Fantasy
-(indigo/bleu lunaire pour les ombres, ambre chaud pour les flammes) -> Pixels Rich/Textual.
-"""
+"""Continuous amber tone mapping for the terminal's half-block renderer."""
 
 import os
 import numpy as np
 from PIL import Image
 from rich_pixels import Pixels
 
-# ── Rampe froide (16 niveaux) : Noir abyssal -> Indigo -> Bleu lunaire -> Blanc glacial
-COLD_RAMP = np.array([
-    [2,   3,   8  ],
-    [6,   8,   18 ],
-    [11,  14,  30 ],
-    [17,  21,  44 ],
-    [24,  28,  60 ],
-    [33,  37,  78 ],
-    [43,  48,  98 ],
-    [54,  62,  120],
-    [67,  79,  144],
-    [82,  99,  168],
-    [100, 122, 192],
-    [122, 148, 212],
-    [148, 174, 228],
-    [176, 198, 240],
-    [206, 220, 248],
-    [232, 240, 252],
-], dtype=np.uint8)
-
-# ── Rampe chaude (8 niveaux) : Braise sombre -> Ambre -> Flamme pâle
-WARM_RAMP = np.array([
-    [42,  16,  8  ],
-    [76,  28,  10 ],
-    [118, 46,  14 ],
-    [162, 74,  20 ],
-    [204, 112, 32 ],
-    [234, 156, 58 ],
-    [248, 200, 108],
-    [255, 234, 176],
-], dtype=np.uint8)
-
-# Matrice de tramage ordonné Bayer 4x4 normalisée dans [-0.5, +0.5]
-_BAYER_4X4 = (
-    np.array([
-        [0,  8,  2,  10],
-        [12, 4,  14, 6 ],
-        [3,  11, 1,  9 ],
-        [15, 7,  13, 5 ],
-    ], dtype=np.float32) / 16.0
-    - 0.5
-)
+# Continuous shadow, copper, gold and ivory tones. Leave some local colour
+# in the midtones so foliage and water remain distinguishable.
+_STOPS = np.array([0,.12,.32,.52,.73,.9,1])
+_COLORS = np.array([(1,1,3),(18,15,20),(59,45,41),(125,83,49),
+                    (205,149,76),(246,211,145),(255,249,230)])
+_GOLD = np.stack([np.interp(np.linspace(0,1,256),_STOPS,c)
+                  for c in _COLORS.T],axis=1).astype(np.float32)
 
 SCENE_IMAGE_MAP: dict[str, str] = {
     "cave": "intro_cave.png",
@@ -86,23 +47,13 @@ def get_scene_fallback_path(scene_tag: str) -> str:
     return get_assets_path(filename)
 
 
-def _tiled_bayer(height: int, width: int) -> np.ndarray:
-    """Répète la matrice Bayer 4x4 aux dimensions (height, width)."""
-    reps_y = (height + 3) // 4
-    reps_x = (width + 3) // 4
-    return np.tile(_BAYER_4X4, (reps_y, reps_x))[:height, :width]
-
-
 def pixelize_image(
     img: Image.Image,
     width: int = 88,
     height: int = 36,
     preserve_warm: bool = True,
 ) -> np.ndarray:
-    """
-    Redimensionne une image PIL, corrige l'exposition (anti-écrasement des noirs),
-    applique un tramage Bayer 4x4 et projette sur la double palette Dark Fantasy.
-    """
+    """Fit the viewport and grade continuous tones without ordered dithering."""
     width = max(16, width)
     height = max(8, height)
 
@@ -133,27 +84,11 @@ def pixelize_image(
         lum = np.clip((lum - p_low) / (p_high - p_low), 0.0, 1.0)
     lum = np.power(lum, 0.72)
 
-    bayer = _tiled_bayer(height, width)
-
-    cold_idx = np.clip(
-        np.floor((lum + bayer * 0.06) * (len(COLD_RAMP) - 1) + 0.5),
-        0,
-        len(COLD_RAMP) - 1,
-    ).astype(np.int32)
-    out = COLD_RAMP[cold_idx].copy()
-
-    if preserve_warm:
-        warm_mask = (r > b + 28.0) & (r > 70.0) & (lum > 0.22)
-        if np.any(warm_mask):
-            warm_lum = np.clip((lum - 0.12) / 0.88, 0.0, 1.0)
-            warm_idx = np.clip(
-                np.floor((warm_lum + bayer * 0.08) * (len(WARM_RAMP) - 1) + 0.5),
-                0,
-                len(WARM_RAMP) - 1,
-            ).astype(np.int32)
-            out[warm_mask] = WARM_RAMP[warm_idx[warm_mask]]
-
-    return out
+    gold = _GOLD[np.rint(lum*255).astype(np.uint8)]
+    chroma = arr - (.299*r + .587*g + .114*b)[:,:,None]
+    strength = .28 + .24*np.clip((r-b)/125,0,1) if preserve_warm else .28
+    out = gold + chroma * (strength*4*lum*(1-lum))[:,:,None]
+    return np.clip(out,0,255).astype(np.uint8)
 
 
 def load_pixel_array(
@@ -165,7 +100,7 @@ def load_pixel_array(
     """Charge une image depuis le disque et retourne son tableau pixelisé RGB."""
     if not os.path.exists(path):
         placeholder = np.zeros((max(8, height), max(16, width), 3), dtype=np.uint8)
-        placeholder[:, :] = COLD_RAMP[1]
+        placeholder[:, :] = _GOLD[12]
         return placeholder
 
     with Image.open(path) as img:
@@ -181,7 +116,7 @@ def load_image(path: str, width: int = TARGET_WIDTH, max_height: int | None = No
     """Compatibilité IntroScreen : charge et rend une image statique en Pixels."""
     width = max(16, width)
     if not os.path.exists(path):
-        placeholder = np.full((max(8, width // 4), width, 3), COLD_RAMP[1], dtype=np.uint8)
+        placeholder = np.full((max(8, width // 4), width, 3), _GOLD[12], dtype=np.uint8)
         return array_to_pixels(placeholder)
 
     with Image.open(path) as img:

@@ -45,6 +45,19 @@ def _cache_path_for(
     return os.path.join(get_generated_cache_dir(), f"scene_{digest}.png")
 
 
+def find_cached_scene(location: str, scene: dict) -> str | None:
+    name = scene.get("image", "")
+    if (name.startswith("scene_") and name.endswith(".png")
+            and name == os.path.basename(name) and ":" not in name):
+        path = os.path.join(get_generated_cache_dir(), name)
+        if os.path.isfile(path):
+            return path
+    if not scene.get("prompt"):
+        return None
+    path = _cache_path_for(scene["prompt"], location, scene.get("tag", ""), scene.get("ambiance", ""))
+    return path if os.path.isfile(path) else None
+
+
 def _generate_cloudflare_sync(full_prompt: str, account_id: str, api_token: str) -> bytes:
     """Appelle Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell)."""
     url = (
